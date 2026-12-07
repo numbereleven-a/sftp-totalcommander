@@ -19,7 +19,7 @@ is unavailable.
 4. Open the saved connection and verify the host key fingerprint on first
    connect. Press **Alt+Enter** on a saved connection to edit it.
 
-![SFTPplug connection settings showing SSH keepalive, Windows drive mode, and jump host options](images/custom-sftp-server-command-dialog.png)
+![SFTPplug connection settings showing SSH keepalive, Windows drive mode, and jump host options](images/sftp-connection-v10.4.2.0.png)
 
 ## Choose a transfer mode
 
