@@ -170,6 +170,7 @@
     <ClCompile Include="..\src\core\PluginEntryPoints.cpp" />
     <ClCompile Include="..\src\core\PluginEntryPointsFind.cpp" />
     <ClCompile Include="..\src\core\PluginEntryPointsFile.cpp" />
+    <ClCompile Include="..\src\core\DriveMount.cpp" />
     <ClCompile Include="..\src\core\DownloadErrors.cpp" />
     <ClCompile Include="..\src\core\LngLoader.cpp" />
     <ClCompile Include="..\src\core\DllExceptionBarrier.cpp" />
@@ -213,6 +214,8 @@
     <ClInclude Include="..\src\include\KittyDecrypt.h" />
     <ClInclude Include="..\src\include\SessionImport.h" />
     <ClInclude Include="..\src\include\PluginEntryPoints.h" />
+    <ClInclude Include="..\src\include\DriveMount.h" />
+    <ClInclude Include="..\src\include\WinFspApi.h" />
     <ClInclude Include="..\src\include\PluginEntryPointsInternal.h" />
     <ClInclude Include="..\src\include\LngLoader.h" />
     <ClInclude Include="..\src\include\DialogLayout.h" />

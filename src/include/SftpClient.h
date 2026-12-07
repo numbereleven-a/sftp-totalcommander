@@ -77,6 +77,8 @@ struct tConnectSettings {
     std::string savedfingerprint;
     std::string pubkeyfile;
     std::string privkeyfile;
+    bool mount_as_drive = false;
+    char drive_letter = 0;
     int sendcommandmode;
 
     SOCKET sock;

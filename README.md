@@ -12,6 +12,12 @@ For servers that reject the standard SFTP subsystem request but can run an SFTP 
 
 The optional keepalive setting sends SSH protocol traffic only. It is intended for idle-connection handling by firewalls, NAT devices, and servers; it does not emulate file activity or change a server's own idle-timeout policy.
 
+### Connect as a Windows drive
+
+Install [WinFsp](https://github.com/winfsp/winfsp) (WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos). `SSHFS-Win` is not required: the plugin mounts the drive directly over its built-in `libssh2` SFTP client. In a saved **SSH (SFTP/SCP)** session, enable **Connect as a Windows drive (WinFsp)** and choose a **Drive letter** from `D:` through `Z:`, or leave it on **Auto**. Open the saved session from the plugin root. Total Commander opens the configured remote directory as a drive, where you can use the regular **New** context menu, rename/delete files on both Linux and Windows SFTP servers, and edit files with Windows applications. If the selected letter is occupied, the plugin shows an error.
+
+Drive mode runs completely in the background with no console window and supports the plugin's full SSH/SFTP stack (OpenSSH/PEM and `.ppk` keys, Pageant, saved/master passwords, Proxy, Jump Host, custom SFTP server command, and UTF-8/ANSI codepages). The drive stays mounted while Total Commander is open. To disconnect, click the SFTP drive icon in the Windows system tray, click **Disconnect** in the session properties (`Alt+Enter`), or save updated session settings.
+
 ![SFTP connection dialog with SSH keepalive](images/custom-sftp-server-command-dialog.png)
 
 > [!IMPORTANT]

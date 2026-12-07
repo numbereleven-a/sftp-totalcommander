@@ -13,6 +13,7 @@
 #include "fsplugin.h"
 #include "CoreUtils.h"
 #include "res/resource.h"
+#include "DriveMount.h"
 #include "SftpClient.h"
 #include "SftpInternal.h"
 #include "ServerRegistry.h"
@@ -266,6 +267,7 @@ BOOL APIENTRY DllMain( HANDLE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         // Under process termination, loader lock and OS thread teardown make
         // mutexes, thread joins, WSACleanup, and SymCleanup unsafe.
         if (lpReserved == nullptr) {
+            ShutdownSftpDrivesForUnload();
             ShutdownMultiServer();
             if (g_winsockInitialized) {
                 WSACleanup();
@@ -619,6 +621,11 @@ BOOL WINAPI FsDisconnect(LPCSTR DisconnectRoot)
             LogProc(PluginNumber, MSGTYPE_DISCONNECT, connBuf.c_str());
             SftpCloseConnection(serverid);
             SetServerIdForName(displayName.data(), nullptr); // this also frees the entry.
+        }
+        if (DisconnectSftpDrive(displayName.c_str()) && LogProc) {
+            std::string connBuf = "DISCONNECT \\";
+            connBuf += displayName;
+            LogProc(PluginNumber, MSGTYPE_DISCONNECT, connBuf.c_str());
         }
         return true;
     });

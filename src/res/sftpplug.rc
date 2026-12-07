@@ -19,7 +19,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 // Dialog
 //
 
-IDD_WEBDAV DIALOGEX 0, 0, 315, 350
+IDD_WEBDAV DIALOGEX 0, 0, 315, 365
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_NOPARENTNOTIFY
 CAPTION "Connect to SFTP Server"
@@ -71,31 +71,37 @@ BEGIN
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,5,228,133,10
     LTEXT           "Interval (sec):",IDC_KEEPALIVE_INTERVAL_LABEL,145,229,65,8
     EDITTEXT        IDC_KEEPALIVE_INTERVAL,216,226,30,12,ES_AUTOHSCROLL | ES_NUMBER
-    GROUPBOX        " User &rights of newly created files/directories: ",IDC_PERMISSIONS_GROUP,5,242,295,26,WS_GROUP
-    CONTROL         "New files (Upload):",IDC_FILEMOD_LABEL,"Static",SS_SIMPLE | WS_GROUP,13,254,70,8
-    EDITTEXT        IDC_FILEMOD,87,252,28,12,ES_AUTOHSCROLL | ES_NUMBER
-    LTEXT           "New folders:",IDC_DIRMOD_LABEL,160,254,47,8
-    EDITTEXT        IDC_DIRMOD,210,252,28,12,ES_AUTOHSCROLL | ES_NUMBER
-    GROUPBOX        " LAN Pair Session: ",IDC_LANPAIR_GROUP,5,242,295,26,NOT WS_VISIBLE | WS_GROUP
-    LTEXT           "Session timeout (min):",IDC_LAN_TIMEOUT_LABEL,13,254,80,8,NOT WS_VISIBLE
-    EDITTEXT        IDC_LAN_TIMEOUT,95,252,15,12,ES_AUTOHSCROLL | ES_NUMBER | NOT WS_VISIBLE
-    LTEXT           "(0=no limit)",IDC_LAN_TIMEOUT_HINT,130,254,50,8,NOT WS_VISIBLE
-    CONTROL         "TrustedInstaller",IDC_LAN_TI,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,185,254,105,8,NOT WS_VISIBLE
-    LTEXT           "Session:",IDC_LABEL_SESSION,5,271,30,8
-    COMBOBOX        IDC_SESSIONCOMBO,38,269,227,120,CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON      "Shell...",IDC_PHPSHELL,270,268,40,14
-    LTEXT           "Jump host:",IDC_LABEL_JUMPHOST_GRP,5,287,42,8
-    CONTROL         "Use &jump host",IDC_JUMP_ENABLE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,49,287,104,8
-    PUSHBUTTON      "Jump...",IDC_JUMP_BUTTON,224,285,40,14
-    CONTROL         "TAR",IDC_PHP_TAR,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,242,254,60,8
-    LTEXT           "Proxy settings:",IDC_LABEL_PROXY_SETTINGS,5,303,295,8
-    COMBOBOX        IDC_PROXYCOMBO,5,313,282,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON      ">>",IDC_PROXYBUTTON,290,312,20,14
-    PUSHBUTTON      "Delete last proxy",IDC_DELETELAST,5,331,105,14
-    PUSHBUTTON      "Import...",IDC_IMPORTSESSIONS,113,331,70,14
-    PUSHBUTTON      "Help",IDC_PLUGINHELP,186,331,40,14
-    DEFPUSHBUTTON   "OK",IDOK,229,331,26,14
-    PUSHBUTTON      "Cancel",IDCANCEL,258,331,50,14
+    PUSHBUTTON      "Disconnect",IDC_DRIVE_DISCONNECT,250,225,60,12,WS_DISABLED
+    CONTROL         "Connect as a Windows drive (WinFsp)",IDC_MOUNT_AS_DRIVE,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,5,240,182,10
+    PUSHBUTTON      "?",IDC_DRIVE_HELP,189,239,12,10
+    LTEXT           "Drive letter:",IDC_DRIVE_LETTER_LABEL,204,241,49,8
+    COMBOBOX        IDC_DRIVE_LETTER,255,238,55,120,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX        " User &rights of newly created files/directories: ",IDC_PERMISSIONS_GROUP,5,257,295,26,WS_GROUP
+    CONTROL         "New files (Upload):",IDC_FILEMOD_LABEL,"Static",SS_SIMPLE | WS_GROUP,13,269,70,8
+    EDITTEXT        IDC_FILEMOD,87,267,28,12,ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "New folders:",IDC_DIRMOD_LABEL,160,269,47,8
+    EDITTEXT        IDC_DIRMOD,210,267,28,12,ES_AUTOHSCROLL | ES_NUMBER
+    GROUPBOX        " LAN Pair Session: ",IDC_LANPAIR_GROUP,5,257,295,26,NOT WS_VISIBLE | WS_GROUP
+    LTEXT           "Session timeout (min):",IDC_LAN_TIMEOUT_LABEL,13,269,80,8,NOT WS_VISIBLE
+    EDITTEXT        IDC_LAN_TIMEOUT,95,267,15,12,ES_AUTOHSCROLL | ES_NUMBER | NOT WS_VISIBLE
+    LTEXT           "(0=no limit)",IDC_LAN_TIMEOUT_HINT,130,269,50,8,NOT WS_VISIBLE
+    CONTROL         "TrustedInstaller",IDC_LAN_TI,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,185,269,105,8,NOT WS_VISIBLE
+    LTEXT           "Session:",IDC_LABEL_SESSION,5,286,30,8
+    COMBOBOX        IDC_SESSIONCOMBO,38,284,227,120,CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Shell...",IDC_PHPSHELL,270,283,40,14
+    LTEXT           "Jump host:",IDC_LABEL_JUMPHOST_GRP,5,302,42,8
+    CONTROL         "Use &jump host",IDC_JUMP_ENABLE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,49,302,104,8
+    PUSHBUTTON      "Jump...",IDC_JUMP_BUTTON,224,300,40,14
+    CONTROL         "TAR",IDC_PHP_TAR,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,242,269,60,8
+    LTEXT           "Proxy settings:",IDC_LABEL_PROXY_SETTINGS,5,318,295,8
+    COMBOBOX        IDC_PROXYCOMBO,5,328,282,30,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON      ">>",IDC_PROXYBUTTON,290,327,20,14
+    PUSHBUTTON      "Delete last proxy",IDC_DELETELAST,5,346,105,14
+    PUSHBUTTON      "Import...",IDC_IMPORTSESSIONS,113,346,70,14
+    PUSHBUTTON      "Help",IDC_PLUGINHELP,186,346,40,14
+    DEFPUSHBUTTON   "OK",IDOK,229,346,26,14
+    PUSHBUTTON      "Cancel",IDCANCEL,258,346,50,14
 END
 
 IDD_PROPERTIES DIALOGEX 0, 0, 249, 214
@@ -504,6 +510,25 @@ BEGIN
     IDS_DLG_SFTP_SERVER_COMMAND "SFTP server command:"
     IDS_DLG_KEEPALIVE       "Keep SSH connection alive"
     IDS_DLG_KEEPALIVE_INTERVAL "Interval (sec):"
+    IDS_DLG_MOUNT_AS_DRIVE  "Connect as a Windows drive (WinFsp)"
+    IDS_DLG_DRIVE_LETTER    "Drive letter:"
+    IDS_DLG_DRIVE_LETTER_AUTO "Auto"
+    IDS_DLG_DRIVE_DISCONNECT "Disconnect"
+    IDS_DRIVE_SAVE_PROFILE  "Enter a session name to save a drive connection."
+    IDS_DRIVE_UNSUPPORTED   "Drive mode requires an SSH/SFTP session (disable SCP-only and forced shell transfer)."
+    IDS_DRIVE_DEPENDENCIES  "Install WinFsp (https://winfsp.dev) to use Windows drive mode."
+    IDS_DRIVE_INVALID_PROFILE "Check the SFTP server address and session settings."
+    IDS_DRIVE_NO_LETTER     "No free Windows drive letter is available."
+    IDS_DRIVE_START_FAILED  "Could not mount the WinFsp drive."
+    IDS_DRIVE_MOUNT_FAILED  "The SFTP drive did not mount. Check the SFTP connection and WinFsp installation."
+    IDS_DRIVE_CONSOLE_TITLE "SFTP drive"
+    IDS_DRIVE_LETTER_IN_USE "The selected drive letter is already in use. Choose another letter or Auto in the session settings."
+    IDS_DRIVE_HELP_TEXT     "Mounts this SFTP session as a native Windows drive letter using WinFsp and the plugin's built-in SFTP client.\n\nRequirements:\n- Install WinFsp (SSHFS-Win is NOT required)\n- SSH (SFTP) transfer mode\n\nSupports OpenSSH/PEM and PPK keys, Pageant, passwords, Proxy, and Jump Host.\n\nTo disconnect: click the SFTP drive icon in the system tray, click Disconnect in session settings, or close Total Commander."
+    IDS_DRIVE_TOOLTIP       "Mounts this SFTP session as a Windows drive letter.\nRequires WinFsp installed on this PC (SSHFS-Win is not required)."
+    IDS_DRIVE_STATUS_INSTALLED "Installed"
+    IDS_DRIVE_STATUS_MISSING "Not found"
+    IDS_DRIVE_TRAY_DISCONNECT_ALL "Disconnect all"
+    IDS_DRIVE_TRAY_TIP      "SFTP drive"
     IDS_TRANSFERMODE_SSH    "SSH (SFTP/SCP)"
     IDS_TRANSFERMODE_PHP_AGENT "PHP Agent (HTTP)"
     IDS_TRANSFERMODE_PHP_SHELL "PHP Shell (HTTP)"

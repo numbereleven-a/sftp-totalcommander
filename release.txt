@@ -1,5 +1,23 @@
 # Release Notes
 
+## SFTPplug 10.4.2.0
+
+### Windows Drive Mode (WinFsp)
+
+- Added an optional native in-process **Windows drive mode** powered by **WinFsp + `libssh2`** (`sftpplug.wfx64` / `sftpplug.wfx`): mounts saved SFTP sessions directly as a Windows drive letter without `SSHFS-Win` or console windows.
+- Implemented full SFTP drive filesystem operations across both Linux and Windows OpenSSH SFTP servers: directory listing, read, write, create, resume/append, truncate, timestamp updates, rename, overwrite-rename (`posix-rename@openssh.com` with unlink fallback), and delete (handles are opened lazily on I/O and closed prior to rename/delete to avoid open-handle locks on Windows SFTP servers).
+- Reused the plugin's full SSH/SFTP connection stack in drive mode: OpenSSH/PEM and `.ppk` private keys, Pageant, saved and Total Commander master passwords, Proxy, Jump Host, custom SFTP server command, UTF-8/ANSI filename encoding, `filemod`/`dirmod` permissions, and transparent reconnect on transport errors.
+
+### Drive Management & UI
+
+- Added per-session drive letter selection (`Auto` or `D:`–`Z:`) with a warning if the selected letter is already in use.
+- Added a system tray icon (visible only while at least one SFTP drive is mounted) for one-click disconnect of individual drives or **Disconnect all**, plus a **Disconnect** button in session settings (`Alt+Enter`) and Total Commander `FsDisconnect` integration.
+- Added a hover tooltip and `?` help button for **Connect as a Windows drive (WinFsp)** displaying live WinFsp installation status, along with updated English/Russian strings.
+
+### Requirements
+
+- Optional Windows drive mode requires [WinFsp](https://github.com/winfsp/winfsp) (`WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos`). All other SFTP, SCP, Shell, PHP Agent, and LAN Pair modes continue to work without external dependencies.
+
 ## SFTPplug 10.4.0.0
 
 ### Security

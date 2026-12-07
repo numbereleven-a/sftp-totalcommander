@@ -155,6 +155,9 @@
     <ClCompile Include="..\src\core\PluginEntryPointsFile.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\core\DriveMount.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\core\DownloadErrors.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -165,6 +168,12 @@
   <!-- Header Files -->
   <ItemGroup>
     <ClInclude Include="..\src\include\PluginEntryPoints.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\include\DriveMount.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\include\WinFspApi.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\src\include\DialogLayout.h">

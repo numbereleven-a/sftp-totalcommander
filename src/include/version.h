@@ -6,15 +6,15 @@
 
 #define VER_MAJOR       10
 #define VER_MINOR       4
-#define VER_PATCH       0
+#define VER_PATCH       2
 #define VER_BUILD       0
 
 // Comma-separated form for FILEVERSION / PRODUCTVERSION
 #define VER_FILEVERSION         VER_MAJOR, VER_MINOR, VER_PATCH, VER_BUILD
 
 // Dot-separated strings for StringFileInfo VALUE fields
-#define VER_FILEVERSION_STR     "10.4.0.0"
-#define VER_PRODUCTVERSION_STR  "10.4.0.0"
+#define VER_FILEVERSION_STR     "10.4.2.0"
+#define VER_PRODUCTVERSION_STR  "10.4.2.0"
 
 // Wide-string variant for C++ runtime use (optional)
-#define VER_FILEVERSION_WSTR    L"10.4.0.0"
+#define VER_FILEVERSION_WSTR    L"10.4.2.0"

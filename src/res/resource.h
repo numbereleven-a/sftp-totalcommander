@@ -350,6 +350,11 @@
 #define IDC_KEEPALIVE                   1111
 #define IDC_KEEPALIVE_INTERVAL_LABEL    1112
 #define IDC_KEEPALIVE_INTERVAL          1113
+#define IDC_MOUNT_AS_DRIVE              1114
+#define IDC_DRIVE_LETTER_LABEL          1115
+#define IDC_DRIVE_LETTER                1116
+#define IDC_DRIVE_DISCONNECT            1117
+#define IDC_DRIVE_HELP                  1118
 #define IDC_SFTPSERVERCOMMAND_LABEL     1109
 #define IDC_SFTPSERVERCOMMAND           1110
 
@@ -404,6 +409,10 @@
 #define IDS_DLG_SFTP_SERVER_COMMAND     456
 #define IDS_DLG_KEEPALIVE               457
 #define IDS_DLG_KEEPALIVE_INTERVAL      458
+#define IDS_DLG_MOUNT_AS_DRIVE          459
+#define IDS_DLG_DRIVE_LETTER            460
+#define IDS_DLG_DRIVE_LETTER_AUTO       461
+#define IDS_DLG_DRIVE_DISCONNECT        462
 #define IDS_DLG_WIN_LINEBREAKS          450
 #define IDS_DLG_UNIX_LINEBREAKS         451
 #define IDS_PROXY_DLG_NOPROXY           452
@@ -578,6 +587,21 @@
 #define IDS_CANCEL                      12108
 #define IDS_LOG_DOWNLOAD_SKIPPED        12109
 #define IDS_PHP_ERR_AGENT_OUTDATED      12110
+#define IDS_DRIVE_SAVE_PROFILE          12111
+#define IDS_DRIVE_UNSUPPORTED           12112
+#define IDS_DRIVE_DEPENDENCIES          12113
+#define IDS_DRIVE_INVALID_PROFILE       12114
+#define IDS_DRIVE_NO_LETTER             12115
+#define IDS_DRIVE_START_FAILED          12116
+#define IDS_DRIVE_MOUNT_FAILED          12117
+#define IDS_DRIVE_CONSOLE_TITLE         12118
+#define IDS_DRIVE_LETTER_IN_USE         12119
+#define IDS_DRIVE_HELP_TEXT             12120
+#define IDS_DRIVE_TOOLTIP               12121
+#define IDS_DRIVE_STATUS_INSTALLED      12122
+#define IDS_DRIVE_STATUS_MISSING        12123
+#define IDS_DRIVE_TRAY_DISCONNECT_ALL   12124
+#define IDS_DRIVE_TRAY_TIP              12125
 
 // Next default values for new objects
 //

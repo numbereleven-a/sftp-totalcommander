@@ -1,4 +1,4 @@
-﻿SFTP Plugin for Total Commander v10.4.0.0
+﻿SFTP Plugin for Total Commander v10.4.2.0
 Copyright (C) 2026 Marek Wesolowski - WESMAR
 Repository: https://github.com/numbereleven-a/sftp-totalcommander
 
@@ -21,6 +21,10 @@ Package contents:
 
 Important:
 - No external libssh2.dll or VC++ Redistributable required.
+- Optional Windows drive mode requires WinFsp (WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, https://github.com/winfsp/winfsp). SSHFS-Win is not required.
+- Enable "Connect as a Windows drive (WinFsp)" in a saved SSH (SFTP/SCP) profile and open it from the plugin root.
+- Choose a drive letter from D: to Z: or leave the session on Auto. An occupied selection shows an error.
+- Drive mode runs in the background with no console window. Disconnect via the SFTP drive icon in the Windows system tray, the Disconnect button in session settings (Alt+Enter), or by closing Total Commander.
 
 Highlights:
 - SFTP + SCP support

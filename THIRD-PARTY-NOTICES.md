@@ -13,3 +13,7 @@ CVE-2026-7598, CVE-2026-55199, CVE-2026-55200, CVE-2026-58050,
 CVE-2026-58051, CVE-2026-66032, CVE-2026-66034, and CVE-2026-66035.
 The SFTP reply parser also preserves the request-ID field when decoding STATUS
 replies. OpenSSL-specific changes are not used by the mbedTLS build.
+
+Optional runtime integration (loaded dynamically when Windows drive mode is enabled; not bundled in this distribution):
+
+- WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos (https://github.com/winfsp/winfsp), GPLv3 with FLOSS license exception.

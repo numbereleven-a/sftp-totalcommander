@@ -42,6 +42,17 @@ std::string ReadIniString(LPCSTR section, LPCSTR key, LPCSTR defaultVal, LPCSTR 
     }
 }
 
+char ReadProfileDriveLetter(LPCSTR profile, LPCSTR iniFileName)
+{
+    char value[3]{};
+    if (GetPrivateProfileStringA(profile, "driveletter", "", value, sizeof(value), iniFileName) != 1)
+        return 0;
+    char letter = value[0];
+    if (letter >= 'a' && letter <= 'z')
+        letter -= 'a' - 'A';
+    return letter >= FirstSftpDriveLetter && letter <= LastSftpDriveLetter ? letter : 0;
+}
+
 std::string JumpPasswordStoreName(const std::string& displayName)
 {
     return displayName + ":jump";
@@ -102,6 +113,8 @@ bool LoadServerSettings(LPCSTR DisplayName, pConnectSettings ConnectResults, LPC
     ConnectResults->savedfingerprint = ReadIniString(DisplayName, "fingerprint", "", iniFileName);
     ConnectResults->pubkeyfile       = ReadIniString(DisplayName, "pubkeyfile", "", iniFileName);
     ConnectResults->privkeyfile      = ReadIniString(DisplayName, "privkeyfile", "", iniFileName);
+    ConnectResults->mount_as_drive  = GetPrivateProfileInt(DisplayName, "mountasdrive", 0, iniFileName) != 0;
+    ConnectResults->drive_letter   = ReadProfileDriveLetter(DisplayName, iniFileName);
     ConnectResults->useagent = GetPrivateProfileInt(DisplayName, "useagent", 0, iniFileName) != 0;
 
     ConnectResults->filemod = ParseOctalMode(ReadIniString(DisplayName, "filemod", "644", iniFileName), 0644);

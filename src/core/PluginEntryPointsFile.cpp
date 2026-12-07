@@ -19,6 +19,7 @@
 #include "LanPairSession.h"
 #include "PluginEntryPointsInternal.h"
 #include "PhpAgentClient.h"
+#include "DriveMount.h"
 
 
 int WINAPI FsExecuteFileW(HWND MainWin, LPWSTR RemoteName, LPCWSTR Verb)
@@ -69,6 +70,14 @@ int WINAPI FsExecuteFileW(HWND MainWin, LPWSTR RemoteName, LPCWSTR Verb)
                 if (p - RemoteName >= wdirtypemax - 1) return FS_EXEC_ERROR;
                 const int pmaxlen = wdirtypemax - static_cast<int>(p - RemoteName);
                 walcopy(remoteserver.data(), RemoteName + 1, remoteserver.size() - 1);
+                if (_stricmp(remoteserver.data(), s_quickconnect) != 0 &&
+                    GetPrivateProfileIntA(remoteserver.data(), "mountasdrive", 0, inifilename)) {
+                    const std::wstring root = MountSftpDrive(MainWin, remoteserver.data(), inifilename);
+                    if (root.empty())
+                        return FS_EXEC_OK;
+                    (void)wcslcpy(RemoteName, root.c_str(), wdirtypemax);
+                    return FS_EXEC_SYMLINK;
+                }
                 pConnectSettings serverid = static_cast<pConnectSettings>(GetServerIdFromName(remoteserver.data(), GetCurrentThreadId()));
                 if (serverid) {
                     SftpGetLastActivePathW(serverid, p, pmaxlen);

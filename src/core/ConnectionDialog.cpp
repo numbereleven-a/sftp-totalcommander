@@ -43,6 +43,7 @@ extern void StartGlobalLanServices(bool);
 #include "ProfileSettings.h"
 #include "LngLoader.h"
 #include "DialogLayout.h"
+#include "DriveMount.h"
 
 // Forward declaration - implemented in PluginHelp.cpp
 std::wstring GetPluginVersionW();
@@ -419,10 +420,12 @@ private:
     void    OnCertHelp();
     void    OnPasswordHelp();
     void    OnUtf8Help();
+    void    OnDriveHelp();
     void    OnEditPass();
     void    OnConnectToChanged();
 
     HWND                  m_hWnd;
+    HWND                  m_hTooltip;
     ConnectDialogContext*  m_ctx;
     pConnectSettings       m_settings;
     bool                   m_initialized;
@@ -1342,6 +1345,65 @@ static void UpdateKeepAliveControls(HWND hWnd)
     EnableWindow(GetDlgItem(hWnd, IDC_KEEPALIVE_INTERVAL), enabled ? TRUE : FALSE);
 }
 
+static void SetMountDriveControls(HWND hWnd, const tConnectSettings& settings)
+{
+    CheckDlgButton(hWnd, IDC_MOUNT_AS_DRIVE, settings.mount_as_drive ? BST_CHECKED : BST_UNCHECKED);
+    const int index = settings.drive_letter ? settings.drive_letter - FirstSftpDriveLetter + 1 : 0;
+    SendDlgItemMessage(hWnd, IDC_DRIVE_LETTER, CB_SETCURSEL, index, 0);
+}
+
+static std::string GetCurrentSessionNameA(HWND hWnd)
+{
+    std::array<char, wdirtypemax> sessionName{};
+    GetDlgItemTextA(hWnd, IDC_SESSIONCOMBO, sessionName.data(), static_cast<int>(sessionName.size() - 1));
+    std::string s = sessionName.data();
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
+        s.pop_back();
+    size_t lead = 0;
+    while (lead < s.size() && (s[lead] == ' ' || s[lead] == '\t'))
+        ++lead;
+    if (lead > 0)
+        s.erase(0, lead);
+    return s;
+}
+
+static void UpdateDriveDisconnectButton(HWND hWnd, const char* explicitSession = nullptr)
+{
+    HWND hBtn = GetDlgItem(hWnd, IDC_DRIVE_DISCONNECT);
+    if (!hBtn)
+        return;
+    const int transferMode = (int)SendDlgItemMessage(hWnd, IDC_TRANSFERMODE, CB_GETCURSEL, 0, 0);
+    const bool sshMode = transferMode == static_cast<int>(sftp::TransferMode::ssh_auto);
+    std::wstring label = LoadResStringW(IDS_DLG_DRIVE_DISCONNECT);
+    if (label.empty())
+        label = L"Disconnect";
+    std::wstring mounted;
+    if (sshMode) {
+        std::string sessionName = (explicitSession && explicitSession[0])
+            ? std::string(explicitSession)
+            : GetCurrentSessionNameA(hWnd);
+        if (!sessionName.empty() && _stricmp(sessionName.c_str(), s_quickconnect) != 0)
+            mounted = GetMountedSftpDrive(sessionName.c_str());
+    }
+    if (!mounted.empty()) {
+        label += L" ";
+        label.push_back(mounted[0]);
+        label.push_back(L':');
+    }
+    SetWindowTextW(hBtn, label.c_str());
+    ShowWindow(hBtn, sshMode ? SW_SHOW : SW_HIDE);
+    EnableWindow(hBtn, !mounted.empty() ? TRUE : FALSE);
+}
+
+static void UpdateDriveLetterControls(HWND hWnd)
+{
+    const bool enabled = IsWindowEnabled(GetDlgItem(hWnd, IDC_MOUNT_AS_DRIVE)) &&
+        IsDlgButtonChecked(hWnd, IDC_MOUNT_AS_DRIVE) == BST_CHECKED;
+    EnableWindow(GetDlgItem(hWnd, IDC_DRIVE_LETTER_LABEL), enabled);
+    EnableWindow(GetDlgItem(hWnd, IDC_DRIVE_LETTER), enabled);
+    UpdateDriveDisconnectButton(hWnd);
+}
+
 void UpdateScpOnlyDependentControls(HWND hWnd)
 {
     SendMessage(hWnd, WM_SETREDRAW, FALSE, 0);
@@ -1352,6 +1414,9 @@ void UpdateScpOnlyDependentControls(HWND hWnd)
     const bool scpOnly = IsDlgButtonChecked(hWnd, IDC_SCP_ALL) == BST_CHECKED;
     const bool phpAgentMode = transferMode == static_cast<int>(sftp::TransferMode::php_agent);
     UpdateKeepAliveControls(hWnd);
+    EnableWindow(GetDlgItem(hWnd, IDC_MOUNT_AS_DRIVE), !phpMode);
+    EnableWindow(GetDlgItem(hWnd, IDC_DRIVE_HELP), !phpMode);
+    UpdateDriveLetterControls(hWnd);
     HWND scpData = GetDlgItem(hWnd, IDC_SCP_DATA);
     HWND shellTransfer = GetDlgItem(hWnd, IDC_SHELLTRANSFER);
     HWND scpAll = GetDlgItem(hWnd, IDC_SCP_ALL);
@@ -1555,6 +1620,7 @@ static void ApplyLoadedSessionToDialog(HWND hWnd, pConnectSettings s, LPCSTR ini
     CheckDlgButton(hWnd, IDC_SCP_ALL, s->scponly ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hWnd, IDC_SHELLTRANSFER, (s->shell_transfer_dd && s->shell_transfer_force) ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(hWnd, IDC_KEEPALIVE, s->ssh_keepalive_enabled ? BST_CHECKED : BST_UNCHECKED);
+    SetMountDriveControls(hWnd, *s);
     SetDlgItemInt(hWnd, IDC_KEEPALIVE_INTERVAL,
                   s->ssh_keepalive_interval >= 5 && s->ssh_keepalive_interval <= 3600
                       ? s->ssh_keepalive_interval : 30,
@@ -2064,6 +2130,7 @@ INT_PTR WINAPI ConnectDlgProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lPa
 
 ConnectionDialog::ConnectionDialog(HWND hWnd, ConnectDialogContext* ctx)
     : m_hWnd(hWnd)
+    , m_hTooltip(nullptr)
     , m_ctx(ctx)
     , m_settings(ctx ? ctx->connectResults : nullptr)
     , m_initialized(false)
@@ -2111,6 +2178,8 @@ INT_PTR ConnectionDialog::OnInitDialog(LPARAM /*lParam*/)
         { IDC_SFTPSERVERCOMMAND_LABEL, IDS_DLG_SFTP_SERVER_COMMAND },
         { IDC_KEEPALIVE,          IDS_DLG_KEEPALIVE        },
         { IDC_KEEPALIVE_INTERVAL_LABEL, IDS_DLG_KEEPALIVE_INTERVAL },
+        { IDC_MOUNT_AS_DRIVE,     IDS_DLG_MOUNT_AS_DRIVE    },
+        { IDC_DRIVE_LETTER_LABEL, IDS_DLG_DRIVE_LETTER     },
         { IDC_PERMISSIONS_GROUP,  IDS_DLG_PERMISSIONS_GROUP },
         { IDC_FILEMOD_LABEL,      IDS_DLG_FILEMOD           },
         { IDC_DIRMOD_LABEL,       IDS_DLG_DIRMOD            },
@@ -2148,6 +2217,62 @@ INT_PTR ConnectionDialog::OnInitDialog(LPARAM /*lParam*/)
     ArrangeExpandLabel(m_hWnd, IDC_SYSTEMLABEL,     IDC_SYSTEM);
     ArrangeExpandLabel(m_hWnd, IDC_SFTPSERVERCOMMAND_LABEL, IDC_SFTPSERVERCOMMAND);
     ArrangeLabelFillButton(m_hWnd, IDC_LABEL_SESSION, IDC_SESSIONCOMBO, IDC_PHPSHELL);
+
+    // Position the '?' button right after the "Connect as a Windows drive" checkbox text
+    // without colliding with "Drive letter:", and attach a multiline hover tooltip.
+    {
+        HWND hCheck = GetDlgItem(m_hWnd, IDC_MOUNT_AS_DRIVE);
+        HWND hHelp  = GetDlgItem(m_hWnd, IDC_DRIVE_HELP);
+        HWND hLabel = GetDlgItem(m_hWnd, IDC_DRIVE_LETTER_LABEL);
+        if (hCheck && hHelp && hLabel) {
+            const RECT rCheck = DlgLayout::GetRect(m_hWnd, IDC_MOUNT_AS_DRIVE);
+            const RECT rHelp  = DlgLayout::GetRect(m_hWnd, IDC_DRIVE_HELP);
+            const RECT rLabel = DlgLayout::GetRect(m_hWnd, IDC_DRIVE_LETTER_LABEL);
+            const int helpW   = rHelp.right - rHelp.left;
+            const int helpH   = rHelp.bottom - rHelp.top;
+            const int maxHelpX = rLabel.left - DlgLayout::kGap - helpW;
+            const int idealW   = DlgLayout::MeasureText(m_hWnd, hCheck) + DlgLayout::kBoxW + DlgLayout::kGap;
+            const int maxCheckW = (std::max<int>)(40, static_cast<int>(maxHelpX - DlgLayout::kGap - rCheck.left));
+            const int checkW   = (std::min<int>)(idealW, maxCheckW);
+            DlgLayout::Move(m_hWnd, IDC_MOUNT_AS_DRIVE, rCheck.left, rCheck.top, checkW, rCheck.bottom - rCheck.top);
+            const int helpX = (std::min<int>)(static_cast<int>(rCheck.left + checkW + DlgLayout::kGap), maxHelpX);
+            DlgLayout::Move(m_hWnd, IDC_DRIVE_HELP, helpX, rHelp.top, helpW, helpH);
+        }
+
+        INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_WIN95_CLASSES};
+        InitCommonControlsEx(&icc);
+        m_hTooltip = CreateWindowExW(
+            WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+            m_hWnd, nullptr, hinst, nullptr);
+        if (m_hTooltip) {
+            SendMessageW(m_hTooltip, TTM_SETMAXTIPWIDTH, 0, 360);
+            SendMessageW(m_hTooltip, TTM_SETDELAYTIME, TTDT_INITIAL, MAKELONG(250, 0));
+            SendMessageW(m_hTooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP, MAKELONG(15000, 0));
+            const DriveDependencyStatus dep = GetSftpDriveDependencyStatus();
+            std::wstring tip = LoadResStringW(IDS_DRIVE_TOOLTIP);
+            if (tip.empty())
+                tip = L"Mounts this SFTP session as a Windows drive letter.\nRequires WinFsp installed on this PC.";
+            std::wstring stOk = LoadResStringW(IDS_DRIVE_STATUS_INSTALLED);
+            if (stOk.empty()) stOk = L"Installed";
+            std::wstring stNo = LoadResStringW(IDS_DRIVE_STATUS_MISSING);
+            if (stNo.empty()) stNo = L"Not found";
+            tip += L"\n\nWinFsp: " + (dep.winfspInstalled ? stOk : stNo);
+
+            for (int ctrlId : {IDC_MOUNT_AS_DRIVE, IDC_DRIVE_HELP}) {
+                if (HWND hCtrl = GetDlgItem(m_hWnd, ctrlId)) {
+                    TOOLINFOW ti{};
+                    ti.cbSize = sizeof(ti);
+                    ti.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
+                    ti.hwnd = m_hWnd;
+                    ti.uId = reinterpret_cast<UINT_PTR>(hCtrl);
+                    ti.lpszText = tip.data();
+                    SendMessageW(m_hTooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+                }
+            }
+        }
+    }
 
     if (m_ctx->lanPeerId.empty())
         m_ctx->lanPeerId = MakeLanPeerId();
@@ -2280,6 +2405,14 @@ INT_PTR ConnectionDialog::OnInitDialog(LPARAM /*lParam*/)
     }
     CheckDlgButton(m_hWnd, IDC_KEEPALIVE,
                    m_settings->ssh_keepalive_enabled ? BST_CHECKED : BST_UNCHECKED);
+    const std::wstring autoDrive = LoadResStringW(IDS_DLG_DRIVE_LETTER_AUTO);
+    SendDlgItemMessageW(m_hWnd, IDC_DRIVE_LETTER, CB_ADDSTRING, 0,
+                        reinterpret_cast<LPARAM>(autoDrive.c_str()));
+    for (wchar_t drive = FirstSftpDriveLetter; drive <= LastSftpDriveLetter; ++drive) {
+        const wchar_t label[] = {drive, L':', L'\0'};
+        SendDlgItemMessageW(m_hWnd, IDC_DRIVE_LETTER, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+    }
+    SetMountDriveControls(m_hWnd, *m_settings);
     SetDlgItemInt(m_hWnd, IDC_KEEPALIVE_INTERVAL,
                   m_settings->ssh_keepalive_interval >= 5 && m_settings->ssh_keepalive_interval <= 3600
                       ? m_settings->ssh_keepalive_interval : 30,
@@ -2334,6 +2467,8 @@ INT_PTR ConnectionDialog::OnCommand(WPARAM wParam, LPARAM /*lParam*/)
     case IDC_SESSIONCOMBO:
         if (HIWORD(wParam) == CBN_SELCHANGE)
             OnSessionChanged();
+        else if (HIWORD(wParam) == CBN_EDITCHANGE)
+            UpdateDriveDisconnectButton(m_hWnd);
         break;
     case IDC_TRANSFERMODE:
         if (HIWORD(wParam) == CBN_SELCHANGE)
@@ -2399,12 +2534,35 @@ INT_PTR ConnectionDialog::OnCommand(WPARAM wParam, LPARAM /*lParam*/)
         if (HIWORD(wParam) == BN_CLICKED)
             UpdateKeepAliveControls(m_hWnd);
         break;
+    case IDC_MOUNT_AS_DRIVE:
+        if (HIWORD(wParam) == BN_CLICKED)
+            UpdateDriveLetterControls(m_hWnd);
+        break;
+    case IDC_DRIVE_HELP:
+        OnDriveHelp();
+        break;
+    case IDC_DRIVE_DISCONNECT:
+        if (HIWORD(wParam) == BN_CLICKED) {
+            const std::string sessionName = GetCurrentSessionNameA(m_hWnd);
+            if (!sessionName.empty() && _stricmp(sessionName.c_str(), s_quickconnect) != 0) {
+                if (DisconnectSftpDrive(sessionName.c_str()) && LogProc) {
+                    const std::string logLine = "DISCONNECT \\" + sessionName;
+                    LogProc(PluginNumber, MSGTYPE_DISCONNECT, logLine.c_str());
+                }
+            }
+            UpdateDriveDisconnectButton(m_hWnd);
+        }
+        break;
     }
     return 0;
 }
 
 void ConnectionDialog::OnDestroy()
 {
+    if (m_hTooltip) {
+        DestroyWindow(m_hTooltip);
+        m_hTooltip = nullptr;
+    }
     StopLanPairing(m_ctx);
 }
 
@@ -2587,6 +2745,17 @@ void ConnectionDialog::OnOk()
         strlcpy(targetProfile.data(), dlgDisplayName, targetProfile.size() - 1);
     }
 
+    m_settings->mount_as_drive = !phpMode &&
+        IsDlgButtonChecked(m_hWnd, IDC_MOUNT_AS_DRIVE) == BST_CHECKED;
+    const LRESULT driveIndex = SendDlgItemMessage(m_hWnd, IDC_DRIVE_LETTER, CB_GETCURSEL, 0, 0);
+    m_settings->drive_letter = driveIndex > 0 ? static_cast<char>(FirstSftpDriveLetter + driveIndex - 1) : 0;
+    if (m_settings->mount_as_drive && !targetProfile[0]) {
+        MessageBoxW(m_hWnd, LoadResStringW(IDS_DRIVE_SAVE_PROFILE).c_str(),
+                    L"SFTP", MB_OK | MB_ICONWARNING);
+        SetFocus(GetDlgItem(m_hWnd, IDC_SESSIONCOMBO));
+        return;
+    }
+
     if (targetProfile[0]) {
         if (smbMode && m_settings->server.empty()) {
             if (!m_settings->lan_pair_peer.empty())
@@ -2615,6 +2784,9 @@ void ConnectionDialog::OnOk()
         std::array<char, 16> buf{};
         WritePrivateProfileString(targetProfile.data(), "server",   m_settings->server.c_str(),  dlgIniFileName);
         WritePrivateProfileString(targetProfile.data(), "user",     m_settings->user.c_str(),    dlgIniFileName);
+        WritePrivateProfileString(targetProfile.data(), "mountasdrive", m_settings->mount_as_drive ? "1" : nullptr, dlgIniFileName);
+        const char driveLetter[] = {m_settings->drive_letter, '\0'};
+        WritePrivateProfileString(targetProfile.data(), "driveletter", driveLetter[0] ? driveLetter : nullptr, dlgIniFileName);
         _itoa_s(m_settings->protocoltype, buf.data(), buf.size(), 10);
         WritePrivateProfileString(targetProfile.data(), "protocol", m_settings->protocoltype == 0 ? nullptr : buf.data(), dlgIniFileName);
         _itoa_s(max(0, min(3, m_settings->transfermode)), buf.data(), buf.size(), 10);
@@ -2738,13 +2910,21 @@ void ConnectionDialog::OnCancel()
 void ConnectionDialog::OnSessionChanged()
 {
     std::array<char, wdirtypemax> sessionName{};
-    GetDlgItemText(m_hWnd, IDC_SESSIONCOMBO, sessionName.data(), sessionName.size() - 1);
+    const LRESULT sel = SendDlgItemMessageA(m_hWnd, IDC_SESSIONCOMBO, CB_GETCURSEL, 0, 0);
+    if (sel != CB_ERR) {
+        const LRESULT len = SendDlgItemMessageA(m_hWnd, IDC_SESSIONCOMBO, CB_GETLBTEXTLEN, static_cast<WPARAM>(sel), 0);
+        if (len > 0 && static_cast<size_t>(len) < sessionName.size())
+            SendDlgItemMessageA(m_hWnd, IDC_SESSIONCOMBO, CB_GETLBTEXT, static_cast<WPARAM>(sel), reinterpret_cast<LPARAM>(sessionName.data()));
+    }
+    if (!sessionName[0])
+        GetDlgItemText(m_hWnd, IDC_SESSIONCOMBO, sessionName.data(), sessionName.size() - 1);
     TrimSessionName(sessionName.data());
     if (sessionName[0] && _stricmp(sessionName.data(), s_quickconnect) != 0) {
         tConnectSettings loaded{};
         if (LoadServerSettings(sessionName.data(), &loaded, m_ctx->iniFileName))
             ApplyLoadedSessionToDialog(m_hWnd, &loaded, m_ctx->iniFileName);
     }
+    UpdateDriveDisconnectButton(m_hWnd, sessionName.data());
 }
 
 void ConnectionDialog::OnTransferModeChanged()
@@ -2866,6 +3046,27 @@ void ConnectionDialog::OnPasswordHelp()
 void ConnectionDialog::OnUtf8Help()
 {
     ShowHelpDialog(m_hWnd, IDS_HELP_UTF8);
+}
+
+void ConnectionDialog::OnDriveHelp()
+{
+    std::array<WCHAR, 100> szCaption{};
+    LngLoadStringW(hinst, IDS_HELP_CAPTION, szCaption.data(), static_cast<int>(szCaption.size()));
+    std::wstring body = LoadResStringW(IDS_DRIVE_HELP_TEXT);
+    if (body.empty()) {
+        body = L"Mounts the SFTP session as a Windows drive letter using WinFsp.";
+    }
+    const DriveDependencyStatus dep = GetSftpDriveDependencyStatus();
+    std::wstring stOk = LoadResStringW(IDS_DRIVE_STATUS_INSTALLED);
+    if (stOk.empty()) stOk = L"Installed";
+    std::wstring stNo = LoadResStringW(IDS_DRIVE_STATUS_MISSING);
+    if (stNo.empty()) stNo = L"Not found";
+    body += L"\n\nWinFsp: " + (dep.winfspInstalled ? stOk : stNo);
+    body += L"\n\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp";
+    if (RequestProcW)
+        RequestProcW(PluginNumber, RT_MsgOK, szCaption.data(), body.data(), nullptr, 0);
+    else
+        MessageBoxW(m_hWnd, body.c_str(), szCaption.data(), MB_OK | MB_ICONINFORMATION);
 }
 
 void ConnectionDialog::OnEditPass()
