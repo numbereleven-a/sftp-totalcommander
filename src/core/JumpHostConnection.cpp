@@ -88,6 +88,11 @@ extern "C" static void jmp_kbd_callback(
             responses[i].length = responses[i].text ? static_cast<unsigned int>(strlen(responses[i].text)) : 0;
             continue;
         }
+        if (ctx && ctx->cancelled) {
+            responses[i].text   = nullptr;
+            responses[i].length = 0;
+            continue;
+        }
 
         std::string promptMsg;
         if (instr && instr_len > 0)
@@ -525,6 +530,10 @@ static bool AuthJumpHost(
                 cancelled = true;
                 break;
             }
+            if (kbdCtx && kbdCtx->cancelled) {
+                cancelled = true;
+                break;
+            }
         }
         if (kbdCtx && kbdCtx->cancelled)
             cancelled = true;
@@ -724,6 +733,7 @@ std::unique_ptr<ITransportStream> ConnectViaJumpHost(
     ShowStatus(("Jump host: opening tunnel to " + targetHost + ":" + std::to_string(targetPort) + "...").c_str());
 
     std::unique_ptr<ISshChannel> channel;
+    bool cancelledTunnel = false;
     {
         // non-blocking open: retry on EAGAIN
         SYSTICKS t0 = get_sys_ticks();
@@ -737,17 +747,21 @@ std::unique_ptr<ITransportStream> ConnectViaJumpHost(
             if (LIBSSH2_ERROR_EAGAIN != jmpSession->lastErrno())
                 break;
             IsSocketReadable(jmpSock);
-            if (ProgressLoop("Jump host: opening tunnel...", progress, progress + 5, &loop, &lasttime))
+            if (ProgressLoop("Jump host: opening tunnel...", progress, progress + 5, &loop, &lasttime)) {
+                cancelledTunnel = true;
                 break;
+            }
         }
     }
 
     if (!channel) {
-        char* msg = nullptr; int mlen = 0;
-        jmpSession->lastError(&msg, &mlen, false);
-        ShowStatus(("Jump host: direct-tcpip failed to " + targetHost + ": " + (msg ? msg : "unknown")).c_str());
-        if (cs->feedback)
-            cs->feedback->ShowError(("ProxyJump: cannot open tunnel to " + targetHost + ":" + std::to_string(targetPort) + "\n" + (msg ? msg : "")).c_str());
+        if (!cancelledTunnel) {
+            char* msg = nullptr; int mlen = 0;
+            jmpSession->lastError(&msg, &mlen, false);
+            ShowStatus(("Jump host: direct-tcpip failed to " + targetHost + ": " + (msg ? msg : "unknown")).c_str());
+            if (cs->feedback)
+                cs->feedback->ShowError(("ProxyJump: cannot open tunnel to " + targetHost + ":" + std::to_string(targetPort) + "\n" + (msg ? msg : "")).c_str());
+        }
         jmpSession->disconnect("direct-tcpip failed");
         jmpSession->free();
         closesocket(jmpSock);

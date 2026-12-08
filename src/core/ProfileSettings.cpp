@@ -153,6 +153,9 @@ bool LoadServerSettings(LPCSTR DisplayName, pConnectSettings ConnectResults, LPC
         ConnectResults->lan_pair_timeout_min = 0;
     ConnectResults->lan_pair_trusted_installer = GetPrivateProfileInt(DisplayName, "lanparti", 0, iniFileName) != 0;
     ConnectResults->trycustomlistcommand = 2;
+    ConnectResults->loginNoiseHandling = GetPrivateProfileInt(DisplayName, "loginnoise", 1, iniFileName) != 0;
+    ConnectResults->loginNoiseState = 0;
+    ConnectResults->loginNoise.clear();
 
     ConnectResults->detailedlog = GetPrivateProfileInt(DisplayName, "detailedlog", 0, iniFileName) != 0;
     ConnectResults->utf8names = GetPrivateProfileInt(DisplayName, "utf8", -1, iniFileName);

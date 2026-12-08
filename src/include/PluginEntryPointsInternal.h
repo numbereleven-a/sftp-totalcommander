@@ -28,6 +28,9 @@ bool  is_full_name(LPCWSTR path);
 bool  is_full_name(LPWSTR  path);
 LPWSTR cut_srv_name(LPWSTR path);
 void  ApplyTcLanguageToPluginResources(const char* tcIniPath) noexcept;
+void  ShowPluginMessageWith(UINT messageId, const char* messageFallback, LPCWSTR argument,
+                            UINT titleId, const char* titleFallback, UINT icon = MB_ICONWARNING);
+bool  MkDirAskedByUser() noexcept;
 
 // LAN path conversion — defined in PluginEntryPointsFind.cpp, also used by PluginEntryPointsFile.cpp.
 std::string LanRemotePathToUtf8(LPCWSTR remotedir);

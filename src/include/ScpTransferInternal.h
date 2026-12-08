@@ -15,6 +15,7 @@ inline constexpr size_t SFTP_SCP_BLOCK_SIZE = 16'384;
 
 inline constexpr int SFTP_SCP_READ_IDLE_TIMEOUT_MS  = 20'000;
 inline constexpr int SFTP_SCP_WRITE_IDLE_TIMEOUT_MS = 20'000;
+inline constexpr int kScpNoiseLinesMax = 64;
 
 int ConvertCrLfToLf(LPSTR data, size_t len);
 // Stateful CRLF->LF conversion (keeps a pending lone CR across chunk
@@ -51,3 +52,4 @@ bool ScpReadByte(ISshChannel* channel, pConnectSettings cs, char* outByte, DWORD
 bool ScpReadLine(ISshChannel* channel, pConnectSettings cs, std::string& outLine, DWORD timeoutMs);
 bool ScpSendAck(ISshChannel* channel, pConnectSettings cs);
 bool ScpReadAck(ISshChannel* channel, pConnectSettings cs, std::string& err);
+bool ScpReadFirstAck(ISshChannel* channel, pConnectSettings cs, std::string& err);

@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 #include "ServerRegistry.h"
 #include "CoreUtils.h"
 #include "ISshBackend.h"
@@ -61,6 +62,11 @@ enum class TransferMode : int
 struct scp_opendir_data {
     int TempPathUniqueValue;
     HANDLE tempfile;
+};
+
+struct ChecksumJob {
+    std::unique_ptr<ISshChannel> channel;
+    std::string                  output;
 };
 
 struct tConnectSettings {
@@ -180,6 +186,17 @@ struct tConnectSettings {
     WCHAR current_sourceW[wdirtypemax];
     WCHAR current_targetW[wdirtypemax];
     std::unique_ptr<IUserFeedback> feedback;
+
+    // Server-side checksum state (FsServerSupportsChecksumsW / FsStartFileChecksumW).
+    int checksumTool = 0;
+    std::vector<std::unique_ptr<ChecksumJob>> checksumJobs;
+
+    // Login-script output printed ahead of every command (talkative .bashrc),
+    // learned once per connection and stripped from plugin commands.
+    // Disabled per session via INI key loginnoise=0.
+    bool loginNoiseHandling = true;
+    int  loginNoiseState = 0;   // 0 = not probed, 1 = quiet, 2 = loginNoise holds prefix
+    std::string loginNoise;
 
     tConnectSettings() = default;
     tConnectSettings(tConnectSettings&&) noexcept = default;

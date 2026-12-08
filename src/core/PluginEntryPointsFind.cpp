@@ -149,8 +149,10 @@ HANDLE WINAPI FsFindFirstW(LPCWSTR Path, LPWIN32_FIND_DATAW FindData)
         std::array<char, wdirtypemax> displayName{};
         std::array<char, wdirtypemax> pathA{};
 
-        if (wcscmp(Path, L"\\") == 0) {  // in the root.
+        if (IsMainThread())
             ApplyTcLanguageToPluginResources(g_wincmdIniPath);
+
+        if (wcscmp(Path, L"\\") == 0) {  // in the root.
             std::array<char, 256> s_helptext{};
             LoadString(hinst, IDS_HELPTEXT, s_helptext.data(), static_cast<int>(s_helptext.size()));
             LoadServersFromIniW(inifilenameW, s_quickconnect);
@@ -405,7 +407,21 @@ BOOL WINAPI FsMkDirW(LPCWSTR Path)
                 return true;
             }
             int rc = SftpCreateDirectoryW(serverid, remotedir.data());
-            return (rc == SFTP_OK) ? true : false;
+            if (rc == SFTP_OK)
+                return true;
+            if (MkDirAskedByUser() && rc != SFTP_ABORT) {
+                std::wstring shown = remotedir;
+                std::replace(shown.begin(), shown.end(), L'\\', L'/');
+                if (SftpFileExistsW(serverid, remotedir.c_str()) == 1)
+                    ShowPluginMessageWith(IDS_ERR_DIR_EXISTS, "This folder already exists:\n%s",
+                                          shown.c_str(), IDS_TITLE_SFTP, "SFTP");
+                else
+                    ShowPluginMessageWith(IDS_ERR_DIR_NOT_CREATED,
+                                          "The folder could not be created:\n%s\n\n"
+                                          "The server refused it; its answer is in the log window.",
+                                          shown.c_str(), IDS_TITLE_SFTP, "SFTP");
+            }
+            return false;
         }
         // new connection
         // Use std::string instead of std::array<char, wdirtypemax>

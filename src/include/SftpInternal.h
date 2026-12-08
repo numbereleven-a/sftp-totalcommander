@@ -120,6 +120,7 @@ bool  IsSocketWritable(SOCKET s);
 bool  IsSocketReadable(SOCKET s);
 bool  WaitForTransportReadable(pConnectSettings cs);
 bool  WaitForSshIo(pConnectSettings cs, DWORD timeoutMs = SOCKET_READ_POLL_MS);
+bool  IsSessionAlive(pConnectSettings cs);
 bool  StartSshKeepAlive(pConnectSettings cs);
 void  StopSshKeepAlive(pConnectSettings cs);
 
@@ -150,6 +151,8 @@ void  EncryptString(LPCTSTR pszPlain,     LPTSTR pszEncrypted, UINT cchEncrypted
 void  DecryptString(LPCTSTR pszEncrypted, LPTSTR pszPlain,     UINT cchPlain);
 
 // Network helpers (extern "C" so they match libssh2 callback expectations)
+constexpr int PROXY_IO_IDLE_TIMEOUT_MS = 30000;
+constexpr int SOCKET_IO_CANCELLED      = -2;
 extern "C" int mysend(SOCKET s, LPCSTR buf, int len, int flags,
                       LPCSTR progressmessage, int progressstart,
                       int* ploop, SYSTICKS* plasttime);
@@ -189,7 +192,9 @@ void  StripEscapeSequences(std::string& str);
 std::unique_ptr<ISshChannel> ConnectChannel(ISshSession* session, SOCKET sock = INVALID_SOCKET);
 bool  SendChannelCommand(ISshSession* session, ISshChannel* channel, LPCSTR command, SOCKET sock = INVALID_SOCKET);
 bool  SendChannelCommandNoEof(ISshSession* session, ISshChannel* channel, LPCSTR command, SOCKET sock = INVALID_SOCKET);
-bool  GetChannelCommandReply(ISshSession* session, ISshChannel* channel, LPCSTR command, SOCKET sock = INVALID_SOCKET);
+bool  GetChannelCommandReply(pConnectSettings cs, std::unique_ptr<ISshChannel>& channel, LPCSTR command);
+void  LearnLoginNoise(pConnectSettings cs);
+bool  SendExecCommand(pConnectSettings cs, std::unique_ptr<ISshChannel>& channel, LPCSTR command, bool sendEof);
 void  DisconnectShell(ISshChannel* channel);
 bool  EnsureScpShell(pConnectSettings cs);
 void  CloseScpShell(pConnectSettings cs);
@@ -205,13 +210,15 @@ bool  ReadChannelLine(ISshChannel* channel,
                       std::string& msgbuf, std::string& errbuf,
                       SOCKET sock = INVALID_SOCKET,
                       DWORD idleTimeoutMs  = 10000,
-                      DWORD totalTimeoutMs = 45000);
+                      DWORD totalTimeoutMs = 45000,
+                      bool* broken = nullptr);
 bool  ReadChannelLine(ISshChannel* channel,
                       char* line, size_t linelen,
                       std::string& msgbuf, std::string& errbuf,
                       SOCKET sock = INVALID_SOCKET,
                       DWORD idleTimeoutMs  = 10000,
-                      DWORD totalTimeoutMs = 45000);
+                      DWORD totalTimeoutMs = 45000,
+                      bool* broken = nullptr);
 
 int  SftpQuoteCommand2W(pConnectSettings ConnectSettings, LPCWSTR remotedir, LPCWSTR cmd, LPSTR reply, size_t replylen);
 

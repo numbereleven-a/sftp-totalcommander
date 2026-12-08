@@ -108,14 +108,14 @@ int InitializeSshSession(
     while ((err = ConnectSettings->session->methodPref(LIBSSH2_METHOD_COMP_CS, ses_prefs)) == LIBSSH2_ERROR_EAGAIN) {
         if (ProgressLoop(buf.data(), progress, progress + 10, &loop, &lasttime))
             break;
-        WaitForTransportReadable(ConnectSettings);
+        WaitForSshIo(ConnectSettings);
     }
     SftpLogLastError("libssh2_session_method_pref: ", err);
 
     while ((err = ConnectSettings->session->methodPref(LIBSSH2_METHOD_COMP_SC, ses_prefs)) == LIBSSH2_ERROR_EAGAIN) {
         if (ProgressLoop(buf.data(), progress, progress + 10, &loop, &lasttime))
             break;
-        WaitForTransportReadable(ConnectSettings);
+        WaitForSshIo(ConnectSettings);
     }
     SftpLogLastError("libssh2_session_method_pref2: ", err);
 
@@ -130,7 +130,7 @@ int InitializeSshSession(
             cancelled = true;
             break;
         }
-        WaitForTransportReadable(ConnectSettings);
+        WaitForSshIo(ConnectSettings);
     }
 
     if (auth) {

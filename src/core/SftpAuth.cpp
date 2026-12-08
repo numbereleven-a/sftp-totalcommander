@@ -652,9 +652,11 @@ int SftpAuthPubKey(pConnectSettings ConnectSettings, LPCSTR progressbuf, int pro
         int errLen = 0;
         ConnectSettings->session->lastError(&errMsg, &errLen, false);
         const bool likelyBadPassphrase =
+            (auth == LIBSSH2_ERROR_KEYFILE_AUTH_FAILED) ||
             (auth == LIBSSH2_ERROR_FILE) ||
             (auth == LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED && errMsg &&
-             (strstr(errMsg, "passphrase") || strstr(errMsg, "decrypt") ||
+             ((pubkeyfileptr != nullptr && strcmp(errMsg, "Callback returned error") == 0) ||
+              strstr(errMsg, "passphrase") || strstr(errMsg, "decrypt") ||
               strstr(errMsg, "Unable to extract public key") || strstr(errMsg, "private key")));
         if (!likelyBadPassphrase) {
             // Key itself decrypted fine — server rejected the key.

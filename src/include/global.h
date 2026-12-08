@@ -70,38 +70,59 @@ using ServerHandle = void*;
 constexpr size_t wdirtypemax = 1024;
 
 // ============================================================================
-// Logging Configuration
+// Debug log
 // ============================================================================
-// Set LOG_TO_FILE to 1 to enable file logging, 0 to disable.
-// When enabled, output goes to LOG_FILE_NAME inside the current user's %TEMP%.
-// OutputDebugString is always used when logging is active.
-// WARNING: File logging is slow — enable only during active investigation.
+// Compiled into every build and off by default until sftpplug.ini sets
+// [Configuration] DebugLog=1 (read in FsSetDefaultParams). When enabled,
+// lines go to OutputDebugString and %TEMP%\sftpplug.log (Double Commander:
+// sftpplug-dc.log; other hosts: sftpplug-<exe>.log) with 20 MB rotation.
 
-#ifndef LOG_ENABLED
-#define LOG_ENABLED  0                              // Master switch: 0 = off, 1 = on
-#endif
-#ifndef LOG_TO_FILE
-#define LOG_TO_FILE  0                              // 0 = OutputDebugString only, 1 = + file
-#endif
-#define LOG_FILE_NAME L"sftpplug.log"               // File name inside %TEMP%
+#include <atomic>
 
-// Internal aliases — do not edit below this line.
-#define SFTP_DEBUG_ENABLED  LOG_ENABLED
-#define SFTP_DEBUG_TO_FILE  LOG_TO_FILE
-#define SFTP_DEBUG_LEVEL    (LOG_ENABLED ? 2 : 0)
+#define LOG_FILE_NAME L"sftpplug.log"               // File name inside %TEMP% under Total Commander
 
-#if SFTP_DEBUG_ENABLED
+inline std::atomic<bool> g_sftpDebugLogOn{false};
+
+inline bool sftp_debug_enabled() noexcept
+{
+    return g_sftpDebugLogOn.load(std::memory_order_relaxed);
+}
+
+inline const wchar_t* sftp_debug_log_file_name() noexcept
+{
+    static const auto name = []() noexcept {
+        static wchar_t buf[96] = {};
+        wchar_t exe[MAX_PATH] = {};
+        const DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        const wchar_t* base = exe;
+        for (DWORD i = 0; i < len; ++i)
+            if (exe[i] == L'\\' || exe[i] == L'/')
+                base = exe + i + 1;
+        wchar_t stem[64] = {};
+        wcsncpy_s(stem, base, _TRUNCATE);
+        if (wchar_t* dot = wcsrchr(stem, L'.'))
+            *dot = 0;
+        if (len == 0 || stem[0] == 0 || _wcsnicmp(stem, L"totalcmd", 8) == 0)
+            wcsncpy_s(buf, LOG_FILE_NAME, _TRUNCATE);
+        else if (_wcsnicmp(stem, L"doublecmd", 9) == 0)
+            wcsncpy_s(buf, L"sftpplug-dc.log", _TRUNCATE);
+        else
+            swprintf_s(buf, L"sftpplug-%s.log", stem);
+        return static_cast<const wchar_t*>(buf);
+    }();
+    return name;
+}
+
 inline void sftp_debug_emit_line(const char* line) noexcept
 {
     if (!line) return;
     OutputDebugStringA(line);
     OutputDebugStringA("\n");
-#if SFTP_DEBUG_TO_FILE
-    wchar_t logPath[MAX_PATH + 32] = {};
+    wchar_t logPath[MAX_PATH + 96] = {};
     const DWORD n = GetTempPathW(MAX_PATH + 1, logPath);
     if (n == 0 || n > MAX_PATH)
         return;
-    wcsncat_s(logPath, LOG_FILE_NAME, _TRUNCATE);
+    wcsncat_s(logPath, sftp_debug_log_file_name(), _TRUNCATE);
 
     const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     HANDLE hf = CreateFileW(logPath, FILE_APPEND_DATA, share, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -109,7 +130,7 @@ inline void sftp_debug_emit_line(const char* line) noexcept
         LARGE_INTEGER size{};
         if (GetFileSizeEx(hf, &size) && size.QuadPart > 20LL * 1024 * 1024) {
             CloseHandle(hf);
-            wchar_t oldPath[MAX_PATH + 40] = {};
+            wchar_t oldPath[MAX_PATH + 104] = {};
             wcsncpy_s(oldPath, logPath, _TRUNCATE);
             wcsncat_s(oldPath, L".old", _TRUNCATE);
             MoveFileExW(logPath, oldPath, MOVEFILE_REPLACE_EXISTING);
@@ -131,7 +152,6 @@ inline void sftp_debug_emit_line(const char* line) noexcept
         }
         CloseHandle(hf);
     }
-#endif
 }
 
 inline void sftp_debug_logf(const char* tag, const char* fmt, ...) noexcept
@@ -152,15 +172,11 @@ inline void sftp_debug_logf(const char* tag, const char* fmt, ...) noexcept
     sftp_debug_emit_line(line);
 }
 
-    #define SFTP_LOG(tag, fmt, ...) do { \
+#define SFTP_LOG(tag, fmt, ...) do { \
+    if (sftp_debug_enabled()) \
         sftp_debug_logf(tag, fmt, ##__VA_ARGS__); \
-    } while(0)
-    #define DEBUG_LOG(fmt, ...) SFTP_LOG("DBG", fmt, ##__VA_ARGS__)
-    #define ENABLE_SCP_DEBUG
-#else
-    #define SFTP_LOG(tag, fmt, ...) do {} while(0)
-    #define DEBUG_LOG(fmt, ...) do {} while(0)
-#endif
+} while(0)
+#define DEBUG_LOG(fmt, ...) SFTP_LOG("DBG", fmt, ##__VA_ARGS__)
 
 // Inline helper for safe string operations
 namespace detail {

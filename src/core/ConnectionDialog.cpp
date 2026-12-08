@@ -43,6 +43,7 @@ extern void StartGlobalLanServices(bool);
 #include "ProfileSettings.h"
 #include "LngLoader.h"
 #include "DialogLayout.h"
+#include "DarkMode.h"
 #include "DriveMount.h"
 
 // Forward declaration - implemented in PluginHelp.cpp
@@ -69,7 +70,7 @@ struct JumpDialogContext {
 static void BrowseJumpKeyFile(HWND hWnd, int editCtrl)
 {
     OPENFILENAMEA ofn{};
-    std::array<char, MAX_PATH> path{};
+    std::string path(32768, '\0');
     GetDlgItemTextA(hWnd, editCtrl, path.data(), static_cast<int>(path.size()) - 1);
     ofn.lStructSize  = sizeof(ofn);
     ofn.hwndOwner    = hWnd;
@@ -247,6 +248,7 @@ static INT_PTR CALLBACK JumpHostDlgProc(HWND hWnd, UINT msg, WPARAM wParam, LPAR
         }
 
         UpdateJumpControlStates(hWnd);
+        DarkMode::Apply(hWnd);
 
         // Center dialog over parent.
         RECT r1{}, r2{};
@@ -436,10 +438,11 @@ static BOOL SetDlgItemText(HWND hWnd, int nIDDlgItem, const std::string& text)
     return ::SetDlgItemTextA(hWnd, nIDDlgItem, text.c_str());
 }
 
-static UINT GetDlgItemText(HWND hWnd, int nIDDlgItem, std::string& out, size_t capacity = MAX_PATH)
+static UINT GetDlgItemText(HWND hWnd, int nIDDlgItem, std::string& out, size_t minCapacity = 0)
 {
-    if (capacity == 0)
-        capacity = 1;
+    const HWND ctrl = GetDlgItem(hWnd, nIDDlgItem);
+    const int textLen = ctrl ? GetWindowTextLengthA(ctrl) : 0;
+    const size_t capacity = (std::max)(minCapacity, static_cast<size_t>(textLen > 0 ? textLen : 0) + 1);
     out.assign(capacity, '\0');
     const UINT len = ::GetDlgItemTextA(hWnd, nIDDlgItem, out.data(), static_cast<int>(capacity));
     out.resize(len);
@@ -827,6 +830,7 @@ static INT_PTR CALLBACK PairingProgressDlgProc(HWND hDlg, UINT msg, WPARAM wPara
             : FormatBracesW(secsTemplW, { std::wstring_view(secsNumW) });
         SetDlgItemTextW(hDlg, IDC_PAIRING_COUNTDOWN, secsW.c_str());
 
+        DarkMode::Apply(hDlg);
         SetTimer(hDlg, 1, 1000, nullptr);
         return TRUE;
     }
@@ -970,13 +974,13 @@ static void HandleLanPairAction(HWND hWnd, ConnectDialogContext* dlgCtx, pConnec
 static void OnBrowseKeyFileCommand(HWND hWnd, bool isPublicKey)
 {
     OPENFILENAME ofn{};
-    std::string szFileName(MAX_PATH, '\0');
+    std::string szFileName(32768, '\0');
     
     ofn.lStructSize = sizeof(OPENFILENAME);
     ofn.hwndOwner = hWnd;
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = szFileName.data();
-    ofn.nMaxFile = static_cast<DWORD>(szFileName.size());
+    ofn.nMaxFile = static_cast<DWORD>(szFileName.size()) - 1;
     
     if (isPublicKey) {
         lstrcpy(szFileName.data(), TEXT("*.pub"));
@@ -1018,19 +1022,10 @@ static void OnPhpShellCommand(HWND hWnd, ConnectDialogContext* dlgCtx, pConnectS
     tConnectSettings shellSettings{};
     shellSettings.sock = INVALID_SOCKET;
 
-    // Use std::string instead of std::array for modern C++ style
     std::string server, user, password;
-    server.resize(MAX_PATH);
-    user.resize(MAX_PATH);
-    password.resize(MAX_PATH);
-
-    const UINT serverLen = GetDlgItemTextA(hWnd, IDC_CONNECTTO, server.data(), static_cast<int>(server.size()));
-    const UINT userLen = GetDlgItemTextA(hWnd, IDC_USERNAME, user.data(), static_cast<int>(user.size()));
-    const UINT passLen = GetDlgItemTextA(hWnd, IDC_PASSWORD, password.data(), static_cast<int>(password.size()));
-
-    server.resize(serverLen);
-    user.resize(userLen);
-    password.resize(passLen);
+    GetDlgItemText(hWnd, IDC_CONNECTTO, server);
+    GetDlgItemText(hWnd, IDC_USERNAME, user);
+    GetDlgItemText(hWnd, IDC_PASSWORD, password);
 
     shellSettings.server = std::move(server);
     shellSettings.user = std::move(user);
@@ -1322,9 +1317,9 @@ static void UpdateCertSectionState(HWND hWnd)
     if (useAgent) return;
 
     // Without Pageant: pub key only needed when priv key is NOT a .ppk
-    std::array<char, MAX_PATH> privKeyPath{};
-    GetDlgItemText(hWnd, IDC_PRIVKEY, privKeyPath.data(), static_cast<int>(privKeyPath.size() - 1));
-    const bool pubKeyNeeded = !IsPpkPath(privKeyPath.data());
+    std::string privKeyPath;
+    GetDlgItemText(hWnd, IDC_PRIVKEY, privKeyPath);
+    const bool pubKeyNeeded = !IsPpkPath(privKeyPath.c_str());
     EnableWindow(GetDlgItem(hWnd, IDC_STATICPUB), pubKeyNeeded ? TRUE : FALSE);
     EnableWindow(GetDlgItem(hWnd, IDC_PUBKEY),    pubKeyNeeded ? TRUE : FALSE);
     EnableWindow(GetDlgItem(hWnd, IDC_LOADPUBKEY), pubKeyNeeded ? TRUE : FALSE);
@@ -1728,6 +1723,7 @@ INT_PTR WINAPI ProxyDlgProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lPara
             NewPosY    = rt2.top + (h - DlgHeight)/2;
             SetWindowPos(hWnd, 0, NewPosX, NewPosY, 0, 0, SWP_NOZORDER | SWP_NOSIZE);
         }
+        DarkMode::Apply(hWnd);
         return 1;
     }
     case WM_SHOWWINDOW: {
@@ -2445,6 +2441,7 @@ INT_PTR ConnectionDialog::OnInitDialog(LPARAM /*lParam*/)
 
     // SR: 11.07.2005
     serverfieldchangedbyuser = false;
+    DarkMode::Apply(m_hWnd);
     return 1;
 }
 
@@ -3120,9 +3117,12 @@ bool ShowConnectDialog(pConnectSettings ConnectSettings, LPCSTR DisplayName, LPC
                 std::string titleStr = WideToUtf8(titleW.empty() ? L"Proxy password for " : titleW);
                 titleStr += ConnectSettings->proxyuser;
                 std::array<char, 4096> proxyPassword{};
-                if (!RequestProc(PluginNumber, RT_PasswordFirewall, titleStr.c_str(), titleStr.c_str(), proxyPassword.data(), static_cast<int>(proxyPassword.size() - 1)))
+                const bool answered = RequestProc(PluginNumber, RT_PasswordFirewall, titleStr.c_str(), titleStr.c_str(), proxyPassword.data(), static_cast<int>(proxyPassword.size() - 1)) != 0;
+                if (answered)
+                    ConnectSettings->proxypassword = proxyPassword.data();
+                SecureZeroMemory(proxyPassword.data(), proxyPassword.size());
+                if (!answered)
                     return false;
-                ConnectSettings->proxypassword = proxyPassword.data();
             }
             return true;
         }
@@ -3202,10 +3202,10 @@ pConnectSettings SftpConnectToServer(LPCSTR DisplayName, LPCSTR inifilename, LPC
         }
         if (!IsPhpAgentTransport(&ConnectSettings) && !IsLanPairTransport(&ConnectSettings)) {
             // split server name into server/path
-            std::array<char, MAX_PATH> serverBuf{};
-            strlcpy(serverBuf.data(), ConnectSettings.server, serverBuf.size() - 1);
+            std::vector<char> serverBuf(ConnectSettings.server.begin(), ConnectSettings.server.end());
+            serverBuf.push_back('\0');
             ReplaceBackslashBySlash(serverBuf.data());
-            // Remove trailing sftp://
+            // Remove leading sftp://
             if (_strnicmp(serverBuf.data(), "sftp://", 7) == 0)
                 memmove(serverBuf.data(), serverBuf.data() + 7, strlen(serverBuf.data()) - 6);
             char* p = strchr(serverBuf.data(), '/');

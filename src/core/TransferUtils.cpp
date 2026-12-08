@@ -110,7 +110,7 @@ int CloseRemote(pConnectSettings cs, ISftpHandle* remotefilesftp,
                 return SFTP_ABORT;
             if (get_ticks_between(start) > SFTP_PROGRESS_ABORT_POLL_MS)
                 break;
-            IsSocketReadable(cs->sock);
+            WaitForSshIo(cs);
         }
     } else if (remotefilescp) {
         // SCP channel – use ScopedChannel for RAII

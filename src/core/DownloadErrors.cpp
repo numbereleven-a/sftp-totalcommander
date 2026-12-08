@@ -1,4 +1,5 @@
 #include "PluginEntryPoints.h"
+#include "DarkMode.h"
 #include "res/resource.h"
 
 namespace {
@@ -46,6 +47,7 @@ INT_PTR CALLBACK DownloadErrorDialogProc(HWND dialog, UINT message, WPARAM wPara
                             LoadDownloadDialogText(IDS_DOWNLOAD_SKIP_ALL, L"Skip all").c_str());
             SetDlgItemTextW(dialog, IDCANCEL,
                             LoadDownloadDialogText(IDS_CANCEL, L"Cancel").c_str());
+            DarkMode::Apply(dialog);
             return TRUE;
         }
         case WM_COMMAND:

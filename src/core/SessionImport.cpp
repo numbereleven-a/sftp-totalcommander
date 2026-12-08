@@ -15,6 +15,7 @@
 #include <vector>
 #include "../res/resource.h"
 #include "LngLoader.h"
+#include "DarkMode.h"
 
 extern HINSTANCE hinst;
 
@@ -43,17 +44,28 @@ struct ImportedSessionData {
     bool useagent = false;
 };
 
-constexpr const char* kPuttySessionsRoot = "Software\\SimonTatham\\PuTTY\\Sessions";
+constexpr const char* kPuttySessionsRoot  = "Software\\SimonTatham\\PuTTY\\Sessions";
 constexpr const char* kWinScpSessionsRoot = "Software\\Martin Prikryl\\WinSCP 2\\Sessions";
+constexpr const char* kKittySessionsRoot  = "Software\\9bis.com\\KiTTY\\Sessions";
 
 const char* GetRootPath(SessionSource source) noexcept
 {
-    return source == SessionSource::putty ? kPuttySessionsRoot : kWinScpSessionsRoot;
+    switch (source) {
+    case SessionSource::putty:  return kPuttySessionsRoot;
+    case SessionSource::kitty:  return kKittySessionsRoot;
+    case SessionSource::winscp: return kWinScpSessionsRoot;
+    }
+    return kWinScpSessionsRoot;
 }
 
 const char* GetSourceLabel(SessionSource source) noexcept
 {
-    return source == SessionSource::putty ? "PuTTY" : "WinSCP";
+    switch (source) {
+    case SessionSource::putty:  return "PuTTY";
+    case SessionSource::kitty:  return "KiTTY";
+    case SessionSource::winscp: return "WinSCP";
+    }
+    return "WinSCP";
 }
 
 static void ApplyLineCodePageToIni(const char* sectionName, const char* iniFileName, const std::string& lineCodePage);
@@ -244,6 +256,18 @@ bool EnumerateSessions(SessionSource source, std::vector<SessionDescriptor>& out
         if (EqualsI(rawName, "Default Settings") || EqualsI(rawName, "Default%20Settings"))
             continue;
 
+        // PuTTY / KiTTY: list SSH sessions only (missing Protocol defaults to SSH).
+        if (source == SessionSource::putty || source == SessionSource::kitty) {
+            HKEY sub = nullptr;
+            if (RegOpenKeyExA(root, rawName.c_str(), 0, KEY_READ, &sub) == ERROR_SUCCESS) {
+                std::string proto;
+                ReadRegString(sub, "Protocol", proto);
+                RegCloseKey(sub);
+                if (!proto.empty() && !EqualsI(proto, "ssh"))
+                    continue;
+            }
+        }
+
         SessionDescriptor item;
         item.source = source;
         item.keyName = rawName;
@@ -279,7 +303,14 @@ bool ImportSessionToIni(const SessionDescriptor& session, LPCSTR iniFileName, bo
         return false;
     }
 
-    if (session.source == SessionSource::winscp) {
+    if (session.source == SessionSource::putty || session.source == SessionSource::kitty) {
+        std::string proto;
+        if (ReadRegString(sessionKey, "Protocol", proto) && !proto.empty() && !EqualsI(proto, "ssh")) {
+            unsupportedProtocol = true;
+            RegCloseKey(sessionKey);
+            return false;
+        }
+    } else if (session.source == SessionSource::winscp) {
         DWORD fsProtocol = 0;
         if (ReadRegDword(sessionKey, "FSProtocol", fsProtocol)) {
             if (fsProtocol == 1) {
@@ -320,12 +351,20 @@ bool ImportSessionToIni(const SessionDescriptor& session, LPCSTR iniFileName, bo
 
     std::string lineCodePage;
     DWORD enterSendsCrLf = 0;
+    const bool isPuttyLike = (session.source == SessionSource::putty || session.source == SessionSource::kitty);
     const bool hasLineCodePage =
-        (session.source == SessionSource::putty) &&
+        isPuttyLike &&
         ReadRegStringAllowEmpty(sessionKey, "LineCodePage", lineCodePage);
     const bool hasEnterSendsCrLf =
-        (session.source == SessionSource::putty) &&
+        isPuttyLike &&
         ReadRegDword(sessionKey, "EnterSendsCrLf", enterSendsCrLf);
+
+    std::string kittyEncPass;
+    std::string kittyTermType;
+    if (session.source == SessionSource::kitty) {
+        ReadRegString(sessionKey, "Password", kittyEncPass);
+        ReadRegString(sessionKey, "TerminalType", kittyTermType);
+    }
 
     RegCloseKey(sessionKey);
 
@@ -384,6 +423,22 @@ bool ImportSessionToIni(const SessionDescriptor& session, LPCSTR iniFileName, bo
         }
     }
     
+    if (session.source == SessionSource::kitty && !kittyEncPass.empty()) {
+        if (kittyTermType.empty())
+            kittyTermType = "xterm";
+        std::string plainPassword;
+        struct PlainPasswordZeroGuard {
+            std::string& s;
+            ~PlainPasswordZeroGuard() { if (!s.empty()) SecureZeroMemory(s.data(), s.size()); }
+        } plainGuard{plainPassword};
+        if (DecryptKittyPassword(kittyEncPass, host, kittyTermType, plainPassword) && !plainPassword.empty()) {
+            std::array<char, 1024> encBuf{};
+            EncryptString(plainPassword.c_str(), encBuf.data(), static_cast<UINT>(encBuf.size()));
+            WritePrivateProfileStringA(sectionName.c_str(), "password", encBuf.data(), iniFileName);
+            SecureZeroMemory(encBuf.data(), encBuf.size());
+        }
+    }
+
     if (importedData) {
         importedData->sectionName = sectionName;
         importedData->server = serverField;
@@ -498,6 +553,13 @@ void EnumeratePortableSessions(const char* iniFile, SessionSource source,
         if (EqualsI(keyName, "Default Settings") || EqualsI(keyName, "Default%20Settings"))
             continue;
 
+        if (source == SessionSource::putty) {
+            std::string proto;
+            if (ReadIniString(iniFile, section.c_str(), "Protocol", proto) &&
+                !proto.empty() && !EqualsI(proto, "ssh"))
+                continue;
+        }
+
         PortableSessionDescriptor item;
         item.source      = source;
         item.iniFile     = iniFile;
@@ -529,7 +591,13 @@ bool ImportPortableSessionToIni(const PortableSessionDescriptor& session, LPCSTR
     if (!ReadIniString(src, sect, "HostName", host) || host.empty())
         return false;
 
-    if (session.source == SessionSource::winscp) {
+    if (session.source == SessionSource::putty) {
+        std::string proto;
+        if (ReadIniString(src, sect, "Protocol", proto) && !proto.empty() && !EqualsI(proto, "ssh")) {
+            unsupportedProtocol = true;
+            return false;
+        }
+    } else if (session.source == SessionSource::winscp) {
         DWORD fsProtocol = 0;
         if (ReadIniDword(src, sect, "FSProtocol", fsProtocol)) {
             if (fsProtocol == 1) {
@@ -1380,6 +1448,7 @@ static INT_PTR CALLBACK SessionPickerDlgProc(HWND hDlg, UINT msg, WPARAM wParam,
             item.pszText = const_cast<char*>((*data->items)[static_cast<size_t>(i)].c_str());
             ListView_InsertItem(hList, &item);
         }
+        DarkMode::Apply(hDlg);
         return TRUE;
     }
     case WM_COMMAND:
@@ -1449,11 +1518,14 @@ int ShowExternalSessionImportMenu(HWND owner,
 
     std::vector<SessionDescriptor> puttySessions;
     std::vector<SessionDescriptor> winScpSessions;
-    const bool hasPutty = EnumerateSessions(SessionSource::putty, puttySessions);
+    std::vector<SessionDescriptor> kittySessions;
+    const bool hasPutty  = EnumerateSessions(SessionSource::putty, puttySessions);
     const bool hasWinScp = EnumerateSessions(SessionSource::winscp, winScpSessions);
+    const bool hasKitty  = EnumerateSessions(SessionSource::kitty, kittySessions);
 
     constexpr UINT kCmdPickPutty              = 50001;
     constexpr UINT kCmdPickWinScp             = 50002;
+    constexpr UINT kCmdPickKitty              = 50003;
     constexpr UINT kCmdImportAll              = 50000;
     constexpr UINT kCmdImportFromWinScpIni    = 50004;
     constexpr UINT kCmdImportFromPuttyReg     = 50005;
@@ -1490,16 +1562,20 @@ int ShowExternalSessionImportMenu(HWND owner,
     }
 
     // Other submenu
+    if (hasKitty) {
+        AppendMenuW(hOtherMenu, MF_STRING, kCmdPickKitty,
+                    FormatW(L"KiTTY ({})...", {std::to_wstring(kittySessions.size())}).c_str());
+    }
     {
         std::wstring s = LngStrW(IDS_IMP_MENU_FROM_KITTY_PORT);
         if (s.empty()) s = L"Import from KiTTY Portable folder...";
         AppendMenuW(hOtherMenu, MF_STRING, kCmdImportFromKittyFolder, s.c_str());
     }
-    if (hasPutty || hasWinScp) {
+    if (hasPutty || hasWinScp || hasKitty) {
         AppendMenuW(hOtherMenu, MF_SEPARATOR, 0, nullptr);
         std::wstring allTempl = LngStrW(IDS_IMP_MENU_ALL);
         if (allTempl.empty()) allTempl = L"Import all ({})";
-        const int totalReg = static_cast<int>(puttySessions.size()) + static_cast<int>(winScpSessions.size());
+        const int totalReg = static_cast<int>(puttySessions.size() + winScpSessions.size() + kittySessions.size());
         AppendMenuW(hOtherMenu, MF_STRING, kCmdImportAll,
                     FormatW(allTempl, {std::to_wstring(totalReg)}).c_str());
     }
@@ -1573,6 +1649,7 @@ int ShowExternalSessionImportMenu(HWND owner,
     if (cmd == kCmdImportAll) {
         imported += ImportAll(puttySessions, iniFileName, skippedUnsupported);
         imported += ImportAll(winScpSessions, iniFileName, skippedUnsupported);
+        imported += ImportAll(kittySessions, iniFileName, skippedUnsupported);
         showFeedback(IDS_IMP_MSG_SKIP_UNSUPPORTED, "unsupported session(s)");
         return imported;
     }
@@ -1611,6 +1688,12 @@ int ShowExternalSessionImportMenu(HWND owner,
         imported = pickRegistrySessions(winScpSessions, "WinSCP", IDS_IMP_TITLE_WINSCP);
         maybeApply();
         showFeedback(IDS_IMP_MSG_SKIP_WINSCP, "unsupported WinSCP session(s)");
+        return imported;
+    }
+    if (cmd == kCmdPickKitty) {
+        imported = pickRegistrySessions(kittySessions, "KiTTY", IDS_IMP_TITLE_KITTY_PORT);
+        maybeApply();
+        showFeedback(IDS_IMP_MSG_SKIP_UNSUPPORTED, "unsupported session(s)");
         return imported;
     }
 

@@ -10,6 +10,7 @@ int PluginNumber = 0;
 tLogProc LogProc = nullptr;
 tLogProcW LogProcW = nullptr;
 const char* LngGetString(UINT) noexcept { return nullptr; }
+namespace DarkMode { void Apply(HWND) {} }
 
 int main() {
     const auto dir = std::filesystem::temp_directory_path() /

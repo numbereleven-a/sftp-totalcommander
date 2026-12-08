@@ -602,6 +602,15 @@
 #define IDS_DRIVE_STATUS_MISSING        12123
 #define IDS_DRIVE_TRAY_DISCONNECT_ALL   12124
 #define IDS_DRIVE_TRAY_TIP              12125
+#define IDS_ERR_DIR_EXISTS              12126
+#define IDS_ERR_DIR_NOT_CREATED         12127
+#define IDS_PHPSHELL_TITLE              12128
+#define IDS_PHPSHELL_READY              12129
+#define IDS_PHPSHELL_HELP               12130
+#define IDS_PHPSHELL_HISTORY_CLEARED    12131
+#define IDS_PHPSHELL_COPY               12132
+#define IDS_PHPSHELL_PASTE              12133
+#define IDS_PHPSHELL_SELECT_ALL         12134
 
 // Next default values for new objects
 //

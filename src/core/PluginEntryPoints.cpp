@@ -630,11 +630,62 @@ BOOL WINAPI FsDisconnect(LPCSTR DisconnectRoot)
         return true;
     });
 }
+static thread_local bool t_mkDirByUser = false;
+
+bool MkDirAskedByUser() noexcept
+{
+    return t_mkDirByUser;
+}
+
+void ShowPluginMessageWith(UINT messageId, const char* messageFallback, LPCWSTR argument,
+                           UINT titleId, const char* titleFallback, UINT icon)
+{
+    auto loadW = [](UINT id, const char* fb) -> std::wstring {
+        if (const char* translated = LngGetString(id)) {
+            const int need = MultiByteToWideChar(CP_UTF8, 0, translated, -1, nullptr, 0);
+            if (need > 1) {
+                std::wstring w(static_cast<size_t>(need), L'\0');
+                MultiByteToWideChar(CP_UTF8, 0, translated, -1, w.data(), need);
+                w.pop_back();
+                return w;
+            }
+        }
+        std::array<wchar_t, 512> buf{};
+        const int n = LoadStringW(hinst, id, buf.data(), static_cast<int>(buf.size()));
+        if (n > 0)
+            return std::wstring(buf.data(), static_cast<size_t>(n));
+        if (!fb)
+            return {};
+        const int need = MultiByteToWideChar(CP_UTF8, 0, fb, -1, nullptr, 0);
+        if (need <= 1)
+            return {};
+        std::wstring w(static_cast<size_t>(need), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, fb, -1, w.data(), need);
+        w.pop_back();
+        return w;
+    };
+
+    std::wstring message = loadW(messageId, messageFallback ? messageFallback : "");
+    if (argument) {
+        const size_t at = message.find(L"%s");
+        if (at != std::wstring::npos)
+            message.replace(at, 2, argument);
+    }
+    const std::wstring title = loadW(titleId, titleFallback ? titleFallback : "SFTP");
+    HWND owner = GetActiveWindow();
+    if (!owner)
+        owner = FindWindowA("TTOTAL_CMD", nullptr);
+    MessageBoxW(owner, message.c_str(), title.c_str(), MB_OK | icon);
+}
+
 // Status callbacks are handled through ANSI entry in current plugin ABI.
 void WINAPI FsStatusInfo(LPCSTR RemoteDir, int InfoStartEnd, int InfoOperation)
 {
     sftp::DllExceptionBarrier _barrier;
     sftp::dll_invoke_void(_barrier, [&] {
+        if (InfoOperation == FS_STATUS_OP_MKDIR)
+            t_mkDirByUser = (InfoStartEnd == FS_STATUS_START);
+
         SFTP_LOG("STATUS", "FsStatusInfo op=%d %s dir='%s'",
                  InfoOperation,
                  InfoStartEnd == FS_STATUS_START ? "START" : "END",
@@ -763,6 +814,16 @@ void WINAPI FsSetDefaultParams(FsDefaultParamStruct * dps)
         // Build the Unicode version of the ini path so that ini access works
         // correctly even when the user profile directory contains non-ANSI characters.
         MultiByteToWideChar(CP_ACP, 0, inifilename, -1, inifilenameW, MAX_PATH);
+
+        // Runtime debug log toggle: [Configuration] DebugLog=1 in sftpplug.ini.
+        if (GetPrivateProfileIntW(L"Configuration", L"DebugLog", 0, inifilenameW) != 0 && !sftp_debug_enabled()) {
+            g_sftpDebugLogOn.store(true, std::memory_order_relaxed);
+            std::array<WCHAR, MAX_PATH> hostPath{};
+            GetModuleFileNameW(nullptr, hostPath.data(), static_cast<DWORD>(hostPath.size()));
+            const WCHAR* hostName = wcsrchr(hostPath.data(), L'\\');
+            hostName = hostName ? hostName + 1 : hostPath.data();
+            SFTP_LOG("STARTUP", "SFTPplug host=%ls pid=%lu", hostName, GetCurrentProcessId());
+        }
 
         // Apply language override from sftpplug.ini [Configuration] Language= (overrides TC detection).
         {

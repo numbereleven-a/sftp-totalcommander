@@ -37,6 +37,11 @@
 ; Example — force Polish:
 ;Language=Polish
 
+; DebugLog=1 writes a debug log to %TEMP%\sftpplug.log (Double Commander:
+; %TEMP%\sftpplug-dc.log), for troubleshooting. Off by default; takes effect
+; when Total Commander is restarted. Passwords are never written.
+;DebugLog=1
+
 ; Per-session option:
 ; Add this to a saved session section when the SSH server does not expose the
 ; standard "sftp" subsystem, but an SFTP server binary can be started manually.

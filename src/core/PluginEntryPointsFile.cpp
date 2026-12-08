@@ -41,7 +41,9 @@ int WINAPI FsExecuteFileW(HWND MainWin, LPWSTR RemoteName, LPCWSTR Verb)
                         rv.remove_prefix(1);
                     if (rv == L"~") {
                         // Shell was stale (e.g. after PHP→SCP session switch). Reconnect once and retry.
+                        auto savedFeedback = std::move(serverid->feedback);
                         SftpCloseConnection(serverid);
+                        serverid->feedback = std::move(savedFeedback);
                         Sleep(500);
                         if (SftpConnect(serverid) == SFTP_OK &&
                             SftpLinkFolderTargetW(serverid, remotedir.data(), wdirtypemax - 1)) {
@@ -181,7 +183,17 @@ int WINAPI FsExecuteFileW(HWND MainWin, LPWSTR RemoteName, LPCWSTR Verb)
                 if (is_full_name(RemoteName)) {
                     std::array<WCHAR, wdirtypemax> quoteRemotedir{};
                     pConnectSettings serverid = GetServerIdAndRelativePathFromPathW(RemoteName, quoteRemotedir.data(), quoteRemotedir.size() - 1);
-                    if (serverid && SftpQuoteCommand2W(serverid, quoteRemotedir.data(), Verb+6, nullptr, 0) != 0)
+                    if (serverid && !IsLanPairTransport(serverid) && !IsPhpAgentTransport(serverid) &&
+                        !IsSessionAlive(serverid)) {
+                        ShowStatusId(IDS_LOG_RECONNECT, nullptr, true);
+                        auto savedFeedback = std::move(serverid->feedback);
+                        SftpCloseConnection(serverid);
+                        serverid->feedback = std::move(savedFeedback);
+                        Sleep(RECONNECT_SLEEP_MS);
+                        if (SftpConnect(serverid) != SFTP_OK)
+                            return FS_EXEC_ERROR;
+                    }
+                    if (serverid && SftpQuoteCommand2W(serverid, quoteRemotedir.data(), Verb+6, nullptr, 0) == 0)
                         return FS_EXEC_OK;
                 }
             }

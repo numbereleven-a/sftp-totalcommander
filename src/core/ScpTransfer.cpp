@@ -172,6 +172,25 @@ bool ParseScpCLine(const std::string& line, int64_t& outSize, std::string& outNa
     return true;
 }
 
+bool IsScpTimeLine(const std::string& rest)
+{
+    int numbers = 0;
+    size_t i = 0;
+    while (i < rest.size()) {
+        if (rest[i] < '0' || rest[i] > '9')
+            return false;
+        while (i < rest.size() && rest[i] >= '0' && rest[i] <= '9')
+            ++i;
+        ++numbers;
+        if (i < rest.size()) {
+            if (rest[i] != ' ')
+                return false;
+            ++i;
+        }
+    }
+    return numbers == 4;
+}
+
 } // anonymous namespace
 
 
@@ -283,6 +302,29 @@ bool ScpReadAck(ISshChannel* channel, pConnectSettings cs, std::string& err)
     return false;
 }
 
+bool ScpReadFirstAck(ISshChannel* channel, pConnectSettings cs, std::string& err)
+{
+    err.clear();
+    for (int lines = 0; lines <= kScpNoiseLinesMax; ++lines) {
+        char code = 0;
+        if (!ScpReadByte(channel, cs, &code, SFTP_SCP_READ_IDLE_TIMEOUT_MS))
+            return false;
+        if (code == 0)
+            return true;
+        if (code == 1 || code == 2) {
+            if (!ScpReadLine(channel, cs, err, SFTP_SCP_READ_IDLE_TIMEOUT_MS))
+                err = LngStrA(IDS_SCP_PROTOCOL_ERROR, "SCP protocol error.");
+            return false;
+        }
+        std::string rest;
+        if (code != '\n' && !ScpReadLine(channel, cs, rest, SFTP_SCP_READ_IDLE_TIMEOUT_MS))
+            break;
+        SFTP_LOG("SCP", "upload: skipped pre-ACK login-script line (%zu bytes)", rest.size() + 1);
+    }
+    err = LngStrA(IDS_SCP_PROTOCOL_ERROR, "SCP protocol error.");
+    return false;
+}
+
 bool ContainsNonAscii(LPCWSTR text) noexcept
 {
     if (!text) return false;
@@ -388,7 +430,7 @@ int ShellScpDownloadFile(pConnectSettings cs,
         return SFTP_FAILED;
 
     std::string cmd = "scp -f '" + string_util::ShellQuoteSingle(remotePathArg) + "'";
-    if (!SendChannelCommandNoEof(cs->session.get(), channel.get(), cmd.c_str(), cs->sock)) {
+    if (!SendExecCommand(cs, channel, cmd.c_str(), false)) {
         return SFTP_READFAILED;
     }
 
@@ -405,6 +447,14 @@ int ShellScpDownloadFile(pConnectSettings cs,
     std::vector<char> dataBuf(SFTP_MAX_READ_SIZE * 2);
     std::vector<char> converted;
     auto lastProgress = std::chrono::steady_clock::now();
+    bool scpSpoke = false;
+    int noiseLines = 0;
+    const auto passOver = [&](const std::string& line) {
+        if (scpSpoke || ++noiseLines > kScpNoiseLinesMax)
+            return false;
+        SFTP_LOG("SCP", "download: skipped pre-header login-script line (%zu bytes)", line.size());
+        return true;
+    };
 
     while (true) {
         char type = 0;
@@ -414,15 +464,23 @@ int ShellScpDownloadFile(pConnectSettings cs,
         lastProgress = std::chrono::steady_clock::now();
         if (type == 'T') {
             std::string tline;
-            if (!scp.ReadLine(tline, SFTP_SCP_READ_IDLE_TIMEOUT_MS) ||
-                !scp.SendAck(SFTP_SCP_WRITE_IDLE_TIMEOUT_MS)) {
+            if (!scp.ReadLine(tline, SFTP_SCP_READ_IDLE_TIMEOUT_MS))
+                return SFTP_READFAILED;
+            if (!IsScpTimeLine(tline)) {
+                if (passOver("T" + tline))
+                    continue;
                 return SFTP_READFAILED;
             }
+            scpSpoke = true;
+            if (!scp.SendAck(SFTP_SCP_WRITE_IDLE_TIMEOUT_MS))
+                return SFTP_READFAILED;
             continue;
         }
         if (type == 'E') {
             std::string eline;
             scp.ReadLine(eline, SFTP_SCP_READ_IDLE_TIMEOUT_MS);
+            if (!eline.empty() && passOver("E" + eline))
+                continue;
             scp.SendAck(SFTP_SCP_WRITE_IDLE_TIMEOUT_MS);
             break;
         }
@@ -433,6 +491,14 @@ int ShellScpDownloadFile(pConnectSettings cs,
             return SFTP_READFAILED;
         }
         if (type != 'C') {
+            if (type == '\n' || type == '\r') {
+                if (passOver(std::string()))
+                    continue;
+                return SFTP_READFAILED;
+            }
+            std::string rest;
+            if (scp.ReadLine(rest, SFTP_SCP_READ_IDLE_TIMEOUT_MS) && passOver(std::string(1, type) + rest))
+                continue;
             return SFTP_READFAILED;
         }
 
@@ -442,8 +508,13 @@ int ShellScpDownloadFile(pConnectSettings cs,
         }
         cline.insert(cline.begin(), 'C');
         std::string remoteName;
-        if (!ParseScpCLine(cline, remoteSize, remoteName) ||
-            !scp.SendAck(SFTP_SCP_WRITE_IDLE_TIMEOUT_MS)) {
+        if (!ParseScpCLine(cline, remoteSize, remoteName)) {
+            if (passOver(cline))
+                continue;
+            return SFTP_READFAILED;
+        }
+        scpSpoke = true;
+        if (!scp.SendAck(SFTP_SCP_WRITE_IDLE_TIMEOUT_MS)) {
             return SFTP_READFAILED;
         }
         gotDataHeader = true;

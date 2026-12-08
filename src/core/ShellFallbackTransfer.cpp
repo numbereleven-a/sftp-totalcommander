@@ -102,7 +102,7 @@ static bool ShellSendPersistentCommand(pConnectSettings cs, const std::string& c
         if (get_ticks_between(writeStart) > 15000)
             return false;
         if (cs->sock != INVALID_SOCKET)
-            IsSocketReadable(cs->sock);
+            WaitForSshIo(cs);
         else
             Sleep(25);
     }
@@ -134,7 +134,8 @@ static bool ShellExecPersistentProcessLines(
     const std::string& payload,
     DWORD timeoutMs,
     LineHandler onLine,
-    int* outExitCode = nullptr)
+    int* outExitCode = nullptr,
+    bool untimed = false)
 {
     if (!cs)
         return false;
@@ -163,19 +164,31 @@ static bool ShellExecPersistentProcessLines(
         return false;
     }
 
-    SYSTICKS lastLine = get_sys_ticks();
+    constexpr DWORD kUntimedProgressStartMs = 2000;
+    const SYSTICKS waitStart = get_sys_ticks();
+    SYSTICKS lastLine = waitStart;
+    int progressLoop = 0;
+    SYSTICKS progressTime = waitStart;
     bool gotBeginMarker = false;
     bool gotEndMarker = false;
     int exitCode = -1;
     std::string line;
 
     for (;;) {
+        bool broken = false;
         if (!ReadChannelLine(cs->scpShellChannel.get(), line,
                              cs->scpShellMsgBuf, cs->scpShellErrBuf,
-                             cs->sock, 1000, 1000)) {
-            if (cs->scpShellChannel->eof() || EscapePressed() ||
+                             cs->sock, 1000, 1000, &broken)) {
+            if (broken || cs->scpShellChannel->eof() || EscapePressed() ||
                 (cs->sock != INVALID_SOCKET && IsSocketError(cs->sock))) {
                 break;
+            }
+            if (untimed) {
+                if (get_ticks_between(waitStart) > static_cast<int>(kUntimedProgressStartMs) &&
+                    ProgressLoop("QUOTE", 0, 100, &progressLoop, &progressTime)) {
+                    break;
+                }
+                continue;
             }
             if (get_ticks_between(lastLine) > static_cast<int>(timeoutMs)) {
                 break;
@@ -235,7 +248,8 @@ static bool ShellExecPersistentCollectLines(
     pConnectSettings cs,
     const std::string& payload,
     std::vector<std::string>& outLines,
-    int* outExitCode = nullptr)
+    int* outExitCode = nullptr,
+    bool untimed = false)
 {
     outLines.clear();
     return ShellExecPersistentProcessLines(cs, payload, 90000,
@@ -243,7 +257,7 @@ static bool ShellExecPersistentCollectLines(
             outLines.emplace_back(p, len);
             return true;
         },
-        outExitCode);
+        outExitCode, untimed);
 }
 
 bool ShellRunPersistentCommand(
@@ -254,7 +268,9 @@ bool ShellRunPersistentCommand(
 {
     if (!cs || !ShellCommandIsSafe(command))
         return false;
-    return ShellExecPersistentCollectLines(cs, command, outLines, outExitCode);
+    // Run in a subshell with ')' on its own line so cd/umask/set/exit cannot
+    // affect later commands and a '#' comment cannot swallow ')' or the end marker.
+    return ShellExecPersistentCollectLines(cs, "(" + command + "\n)", outLines, outExitCode, true);
 }
 
 bool ShellSetRemoteMtime(pConnectSettings cs, const std::string& remotePath, long mtime)
@@ -289,7 +305,7 @@ bool ShellSetRemoteMtime(pConnectSettings cs, const std::string& remotePath, lon
         std::vector<std::string> lines;
         return ShellExecPersistentCollectLines(cs, cmd, lines);
     }
-    bool ok = SendChannelCommand(cs->session.get(), ch.get(), cmd.c_str(), cs->sock);
+    bool ok = SendExecCommand(cs, ch, cmd.c_str(), true);
     if (ok) {
         const SYSTICKS waitStart = get_sys_ticks();
         char drain[256];
@@ -353,7 +369,7 @@ static int64_t ShellGetRemoteFileSize(pConnectSettings cs, const std::string& re
         return -1;
     }
 
-    if (!SendChannelCommand(cs->session.get(), ch.get(), cmd.c_str(), cs->sock)) {
+    if (!SendExecCommand(cs, ch, cmd.c_str(), true)) {
         DisconnectShell(ch.get());
         return -1;
     }
@@ -406,9 +422,8 @@ static int ShellDdDownloadRaw(
     if (!ch)
         return SFTP_FAILED;
 
-    // SendChannelCommand sends EOF so the remote process gets stdin-EOF.
-    // We use SendChannelCommandNoEof here because we need to read stdout.
-    if (!SendChannelCommandNoEof(cs->session.get(), ch.get(), cmd.c_str(), cs->sock)) {
+    // Sent without EOF: we send EOF right after stripping any login-script noise.
+    if (!SendExecCommand(cs, ch, cmd.c_str(), false)) {
         DisconnectShell(ch.get());
         return SFTP_READFAILED;
     }
@@ -650,7 +665,7 @@ static int ShellDdUploadRaw(
         return SFTP_FAILED;
 
     // Do not send EOF yet; data must be written first.
-    if (!SendChannelCommandNoEof(cs->session.get(), ch.get(), cmd.c_str(), cs->sock)) {
+    if (!SendExecCommand(cs, ch, cmd.c_str(), false)) {
         DisconnectShell(ch.get());
         return SFTP_WRITEFAILED;
     }
@@ -1064,13 +1079,13 @@ int ShellScpUploadFile(
     std::string cmd = (mtime > 0) ? "scp -pt '" : "scp -t '";
     cmd += string_util::ShellQuoteSingle(remotePathArg);
     cmd += "'";
-    if (!SendChannelCommandNoEof(cs->session.get(), channel.get(), cmd.c_str(), cs->sock)) {
+    if (!SendExecCommand(cs, channel, cmd.c_str(), false)) {
         DisconnectShell(channel.get());
         return SFTP_WRITEFAILED;
     }
 
     std::string ackErr;
-    if (!ScpReadAck(channel.get(), cs, ackErr)) {
+    if (!ScpReadFirstAck(channel.get(), cs, ackErr)) {
         if (!ackErr.empty())
             ShowStatus(ackErr.c_str());
         DisconnectShell(channel.get());

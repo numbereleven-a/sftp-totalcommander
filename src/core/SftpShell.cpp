@@ -199,11 +199,144 @@ bool SendChannelCommand(ISshSession* session, ISshChannel* channel, const char* 
     return true;
 }
 
-bool GetChannelCommandReply(ISshSession* session, ISshChannel* channel, const char* command, SOCKET sock)
+namespace {
+
+constexpr char kLoginNoiseMarker[] = "__SFTPPLUG_LOGIN_NOISE__";
+constexpr DWORD kLoginNoiseTimeoutMs = 10000;
+constexpr size_t kLoginNoiseMax = 16384;
+
+// Wraps an ISshChannel when initial bytes were read ahead while checking for
+// login-script noise and turned out to be real command output.
+class PendingOutputChannel final : public ISshChannel {
+public:
+    PendingOutputChannel(std::unique_ptr<ISshChannel> inner, std::string pending)
+        : inner_(std::move(inner)), pending_(std::move(pending)) {}
+
+    ssize_t read(char* buf, size_t len) override
+    {
+        if (pos_ < pending_.size()) {
+            const size_t n = (std::min)(len, pending_.size() - pos_);
+            memcpy(buf, pending_.data() + pos_, n);
+            pos_ += n;
+            return static_cast<ssize_t>(n);
+        }
+        return inner_->read(buf, len);
+    }
+    ssize_t readStderr(char* buf, size_t len) override { return inner_->readStderr(buf, len); }
+    ssize_t write(const char* buf, size_t len) override { return inner_->write(buf, len); }
+    ssize_t writeEx(int streamId, const char* buf, size_t len) override { return inner_->writeEx(streamId, buf, len); }
+    int exec(const char* cmd) override { return inner_->exec(cmd); }
+    int shell() override { return inner_->shell(); }
+    int sendEof() override { return inner_->sendEof(); }
+    int eof() override { return pos_ < pending_.size() ? 0 : inner_->eof(); }
+    int waitEof() override { return inner_->waitEof(); }
+    int channelClose() override { return inner_->channelClose(); }
+    int channelFree() override { return inner_->channelFree(); }
+    int flush() override { return inner_->flush(); }
+    int getExitStatus() override { return inner_->getExitStatus(); }
+    void setBlocking(int blocking) override { inner_->setBlocking(blocking); }
+    int requestPty(const char* term, unsigned termLen, const char* modes, unsigned modesLen,
+                   int width, int height, int widthPx, int heightPx) override
+    {
+        return inner_->requestPty(term, termLen, modes, modesLen, width, height, widthPx, heightPx);
+    }
+
+private:
+    std::unique_ptr<ISshChannel> inner_;
+    std::string pending_;
+    size_t pos_ = 0;
+};
+
+} // anonymous namespace
+
+void LearnLoginNoise(pConnectSettings cs)
+{
+    if (!cs || !cs->session || !cs->loginNoiseHandling || cs->loginNoiseState != 0)
+        return;
+    cs->loginNoiseState = 1;
+
+    auto channel = ConnectChannel(cs->session.get(), cs->sock);
+    if (!channel)
+        return;
+    const std::string command = std::string("echo ") + kLoginNoiseMarker;
+    if (!SendChannelCommand(cs->session.get(), channel.get(), command.c_str(), cs->sock))
+        return;
+
+    std::string out;
+    std::array<char, 1024> buf{};
+    const SYSTICKS start = get_sys_ticks();
+    while (out.size() < kLoginNoiseMax) {
+        const ssize_t rc = channel->read(buf.data(), buf.size());
+        if (rc > 0) {
+            out.append(buf.data(), static_cast<size_t>(rc));
+            continue;
+        }
+        if (rc != LIBSSH2_ERROR_EAGAIN || channel->eof())
+            break;
+        if (get_ticks_between(start) > static_cast<int>(kLoginNoiseTimeoutMs))
+            break;
+        WaitForSshIo(cs);
+    }
+
+    const size_t at = out.find(kLoginNoiseMarker);
+    if (at == std::string::npos || (at > 0 && out[at - 1] != '\n')) {
+        SFTP_LOG("SHELL", "login script check: no answer to echo, taken as quiet");
+        return;
+    }
+    if (at == 0) {
+        SFTP_LOG("SHELL", "login script check: quiet");
+        return;
+    }
+    cs->loginNoise = out.substr(0, at);
+    cs->loginNoiseState = 2;
+    SFTP_LOG("SHELL", "login script prints %zu bytes before every command; stripping", at);
+}
+
+bool SendExecCommand(pConnectSettings cs, std::unique_ptr<ISshChannel>& channel, const char* command, bool sendEof)
+{
+    if (!cs || !channel)
+        return false;
+    LearnLoginNoise(cs);
+    const bool sent = sendEof
+        ? SendChannelCommand(cs->session.get(), channel.get(), command, cs->sock)
+        : SendChannelCommandNoEof(cs->session.get(), channel.get(), command, cs->sock);
+    if (!sent || cs->loginNoiseState != 2)
+        return sent;
+
+    const std::string& noise = cs->loginNoise;
+    std::string got;
+    std::array<char, 1024> buf{};
+    const SYSTICKS start = get_sys_ticks();
+    while (got.size() < noise.size()) {
+        const ssize_t rc = channel->read(buf.data(), (std::min)(buf.size(), noise.size() - got.size()));
+        if (rc > 0) {
+            got.append(buf.data(), static_cast<size_t>(rc));
+            if (noise.compare(0, got.size(), got) != 0)
+                break;
+            continue;
+        }
+        if (rc != LIBSSH2_ERROR_EAGAIN || channel->eof())
+            break;
+        if (get_ticks_between(start) > static_cast<int>(kLoginNoiseTimeoutMs))
+            break;
+        WaitForSshIo(cs);
+    }
+    if (got == noise)
+        return true;
+    SFTP_LOG("SHELL", "output did not start with login-script prefix (%zu of %zu bytes read); keeping",
+             got.size(), noise.size());
+    if (!got.empty())
+        channel = std::make_unique<PendingOutputChannel>(std::move(channel), std::move(got));
+    return true;
+}
+
+bool GetChannelCommandReply(pConnectSettings cs, std::unique_ptr<ISshChannel>& channelOwner, const char* command)
 {
     bool hasStderr = false;
-    if (!SendChannelCommand(session, channel, command, sock))
+    if (!SendExecCommand(cs, channelOwner, command, true))
         return false;
+    ISshChannel* channel = channelOwner.get();
+    const SOCKET sock = cs->sock;
 
     const auto start = std::chrono::steady_clock::now();
     std::array<char, 1024> buf{};
@@ -220,19 +353,14 @@ bool GetChannelCommandReply(ISshSession* session, ISshChannel* channel, const ch
                 std::chrono::steady_clock::now() - start).count();
             if (elapsed > kChannelReplyTimeoutMs)
                 break;
-            if (sock != INVALID_SOCKET)
-                IsSocketReadable(sock);
-            else
-                Sleep(50);
+            WaitForSshIo(cs);
         } else if (rc < 0 && errRc < 0 && rc != LIBSSH2_ERROR_EAGAIN && errRc != LIBSSH2_ERROR_EAGAIN) {
             break; // hard error
         }
     }
 
     if (!channel->eof()) return false;
-    tConnectSettings waitContext{};
-    waitContext.sock = sock;
-    if (WaitForOperation([&] { return channel->channelClose(); }, kShellCloseTimeoutMs, &waitContext) != 0)
+    if (WaitForOperation([&] { return channel->channelClose(); }, kShellCloseTimeoutMs, cs) != 0)
         return false;
     return channel->getExitStatus() == 0 && !hasStderr;
 }
@@ -393,11 +521,12 @@ bool ScpReadCommandOutput(pConnectSettings cs, const char* endMarker,
     bool gotEnd = false;
 
     for (;;) {
+        bool broken = false;
         if (!ReadChannelLine(cs->scpShellChannel.get(),
                              lineStr,
                              cs->scpShellMsgBuf, cs->scpShellErrBuf,
-                             cs->sock, 1000, 1000)) {
-            if (cs->scpShellChannel->eof() || EscapePressed() ||
+                             cs->sock, 1000, 1000, &broken)) {
+            if (broken || cs->scpShellChannel->eof() || EscapePressed() ||
                 (cs->sock != INVALID_SOCKET && IsSocketError(cs->sock)))
                 break;
             const auto quiet = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -437,8 +566,10 @@ bool ScpReadCommandOutput(pConnectSettings cs, const char* endMarker,
 
 bool ReadChannelLine(ISshChannel* channel, std::string& outLine,
                      std::string& msgbuf, std::string& errbuf, SOCKET sock,
-                     DWORD idleTimeoutMs, DWORD totalTimeoutMs)
+                     DWORD idleTimeoutMs, DWORD totalTimeoutMs, bool* broken)
 {
+    if (broken)
+        *broken = false;
     outLine.clear();
     const auto start = std::chrono::steady_clock::now();
     auto lastData = start;
@@ -491,19 +622,18 @@ bool ReadChannelLine(ISshChannel* channel, std::string& outLine,
             return true;
         }
 
-        if (rc == LIBSSH2_ERROR_EAGAIN || rc == 0) {
-            ++consecutiveEagain;
-            if (sock != INVALID_SOCKET)
-                IsSocketReadable(sock);
-            else
-                Sleep(consecutiveEagain > 20 ? 200 : 50);
-        } else if (rc < 0) {
+        // A hard read failure (not EAGAIN) means the connection is gone:
+        // flush any buffered partial line and tell waiting callers to stop.
+        if (rc < 0 && rc != LIBSSH2_ERROR_EAGAIN) {
+            if (broken)
+                *broken = true;
             endReceived = true;
         }
 
-        if (endReceived && rc <= 0 && rc != LIBSSH2_ERROR_EAGAIN) {
+        // EOF was seen before these reads, so all output is already in libssh2's
+        // buffers: reads returning <= 0 (including EAGAIN) mean it is drained.
+        if (endReceived && rc <= 0 && rcerr <= 0) {
             if (!msgbuf.empty() && msgbuf[0] != '\r' && msgbuf[0] != '\n') {
-                // Flush the remaining partial line (no trailing newline from the server).
                 outLine = msgbuf;
                 StripEscapeSequences(outLine);
                 msgbuf.clear();
@@ -511,17 +641,30 @@ bool ReadChannelLine(ISshChannel* channel, std::string& outLine,
             }
             return false;
         }
+
+        // EOF arrived during these reads: do one more immediate pass to drain
+        // buffered data without sleeping on the socket.
+        if (!endReceived && channel->eof())
+            continue;
+
+        if (rc == LIBSSH2_ERROR_EAGAIN || rc == 0) {
+            ++consecutiveEagain;
+            if (sock != INVALID_SOCKET)
+                IsSocketReadable(sock);
+            else
+                Sleep(consecutiveEagain > 20 ? 200 : 50);
+        }
     }
 }
 
 bool ReadChannelLine(ISshChannel* channel, char* line, size_t lineLen,
                      std::string& msgbuf, std::string& errbuf, SOCKET sock,
-                     DWORD idleTimeoutMs, DWORD totalTimeoutMs)
+                     DWORD idleTimeoutMs, DWORD totalTimeoutMs, bool* broken)
 {
     if (!line || lineLen == 0)
         return false;
     std::string fullLine;
-    if (!ReadChannelLine(channel, fullLine, msgbuf, errbuf, sock, idleTimeoutMs, totalTimeoutMs))
+    if (!ReadChannelLine(channel, fullLine, msgbuf, errbuf, sock, idleTimeoutMs, totalTimeoutMs, broken))
         return false;
     const size_t copyLen = (std::min)(fullLine.size(), lineLen - 1);
     if (copyLen > 0)
@@ -581,9 +724,7 @@ int SftpQuoteCommand2(pConnectSettings cs, const char* remotedir, const char* cm
     if (cs->shell_transfer_force) {
         std::vector<std::string> lines;
         int exitCode = -1;
-        // Run in a subshell so `exit N` or `cd` never kills or mutates the persistent shell.
-        const std::string subshellCmd = "( " + fullCmd + " )";
-        if (!ShellRunPersistentCommand(cs, subshellCmd, lines, &exitCode))
+        if (!ShellRunPersistentCommand(cs, fullCmd, lines, &exitCode))
             return -1;
         for (const auto& l : lines) {
             if (!reply) {
@@ -601,7 +742,7 @@ int SftpQuoteCommand2(pConnectSettings cs, const char* remotedir, const char* cm
     if (!channel)
         return -1;
 
-    if (!SendChannelCommand(cs->session.get(), channel.get(), fullCmd.c_str(), cs->sock)) {
+    if (!SendExecCommand(cs, channel, fullCmd.c_str(), true)) {
         return -1;
     }
 
@@ -697,9 +838,7 @@ int SftpQuoteCommand2W(pConnectSettings cs, LPCWSTR remotedir, LPCWSTR cmd,
     if (cs->shell_transfer_force) {
         std::vector<std::string> lines;
         int exitCode = -1;
-        // Run in a subshell so `exit N` or `cd` never kills or mutates the persistent shell.
-        const std::string subshellCmd = "( " + fullCmd + " )";
-        if (!ShellRunPersistentCommand(cs, subshellCmd, lines, &exitCode))
+        if (!ShellRunPersistentCommand(cs, fullCmd, lines, &exitCode))
             return -1;
         for (const auto& l : lines) {
             if (!reply) {
@@ -719,7 +858,7 @@ int SftpQuoteCommand2W(pConnectSettings cs, LPCWSTR remotedir, LPCWSTR cmd,
     if (!channel)
         return -1;
 
-    if (!SendChannelCommand(cs->session.get(), channel.get(), fullCmd.c_str(), cs->sock)) {
+    if (!SendExecCommand(cs, channel, fullCmd.c_str(), true)) {
         return -1;
     }
 
@@ -729,10 +868,12 @@ int SftpQuoteCommand2W(pConnectSettings cs, LPCWSTR remotedir, LPCWSTR cmd,
     const auto start = std::chrono::steady_clock::now();
     int loop = 0;
     auto lasttime = get_sys_ticks();
+    bool lost = false;
 
     while (true) {
+        bool broken = false;
         if (ReadChannelLine(channel.get(), linebuf.data(), linebuf.size() - 1,
-                            msgbuf, errbuf, cs->sock, 2000, 2000)) {
+                            msgbuf, errbuf, cs->sock, 2000, 2000, &broken)) {
             StripEscapeSequences(linebuf.data());
             if (!reply) {
                 std::array<wchar_t, 4096> wline{};
@@ -743,7 +884,8 @@ int SftpQuoteCommand2W(pConnectSettings cs, LPCWSTR remotedir, LPCWSTR cmd,
                     strlcat(reply, "\r\n", replylen);
                 strlcat(reply, linebuf.data(), replylen);
             }
-        } else if (channel->eof() || IsSocketError(cs->sock)) {
+        } else if (broken || channel->eof() || IsSocketError(cs->sock)) {
+            lost = broken;
             break;
         }
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -752,7 +894,11 @@ int SftpQuoteCommand2W(pConnectSettings cs, LPCWSTR remotedir, LPCWSTR cmd,
             break;
     }
 
-    if (!channel->eof()) return -1;
+    if (!channel->eof()) {
+        SFTP_LOG("SHELL", lost ? "Quote command: connection lost"
+                               : "Quote command cancelled before it finished");
+        return -1;
+    }
     const int closeRc = WaitForOperation([&] { return channel->channelClose(); }, kShellCloseTimeoutMs, cs);
     if (closeRc != 0) return -1;
     const int rc = channel->getExitStatus();

@@ -37,6 +37,16 @@ constexpr int SFTP_PROGRESS_TIMEOUT_MS = 10000;
 constexpr int SFTP_SCP_CHANNEL_OPEN_TIMEOUT_MS = 20000;
 constexpr int64_t SFTP_SPEED_STATS_MIN_BYTES = 300LL * 1000LL * 1000LL;
 
+// Route SCP through the shell SCP implementation when a talkative login script
+// prints text ahead of commands (libssh2's native SCP fails on that text).
+bool ScpThroughShell(pConnectSettings cs)
+{
+    if (cs->scponly)
+        return true;
+    LearnLoginNoise(cs);
+    return cs->loginNoiseState == 2;
+}
+
 // Helper: Open SFTP file with retry loop and timeout
 // Extracted to avoid duplication between download and upload paths
 std::unique_ptr<ISftpHandle> OpenSftpFileWithRetry(
@@ -402,7 +412,7 @@ int SftpDownloadFileW(pConnectSettings cs, LPCWSTR RemoteName, LPCWSTR LocalName
         ret = ShellDdDownloadFile(cs, remotePath, RemoteName,
                                   local.get(), LocalName, filesize, loaded, &shellLoaded, textMode);
         loaded = shellLoaded;
-    } else if (useScp && cs->scponly) {
+    } else if (useScp && ScpThroughShell(cs)) {
         ret = ShellScpDownloadFile(cs, remotePath, RemoteName, local.get(), LocalName,
                                    textMode, filesize, &loaded);
     } else {
@@ -572,7 +582,7 @@ int SftpUploadFileW(pConnectSettings cs, LPCWSTR LocalName, LPCWSTR RemoteName,
     int64_t resumeOffset = 0;
 
     if (useScp) {
-        if (cs->scponly) {
+        if (ScpThroughShell(cs)) {
             // Shell SCP upload
             int64_t scpUploaded = 0;
             return ShellScpUploadFile(cs, remotePath, RemoteName,
@@ -640,7 +650,7 @@ int SftpUploadFileW(pConnectSettings cs, LPCWSTR LocalName, LPCWSTR RemoteName,
     auto lastProgress = std::chrono::steady_clock::now();
     int ret = SFTP_OK;
 
-    auto writeAll = [&](const char* data, size_t len) -> bool {
+    auto writeAll = [&](const char* data, size_t len, DWORD origRead) -> int {
         size_t written = 0;
         while (written < len) {
             int w = 0;
@@ -650,24 +660,32 @@ int SftpUploadFileW(pConnectSettings cs, LPCWSTR LocalName, LPCWSTR RemoteName,
                 w = static_cast<int>(remoteSftp->get()->write(data + written, len - written));
 
             if (w > 0) {
-                written += w;
+                written += static_cast<size_t>(w);
                 lastProgress = std::chrono::steady_clock::now();
+                // Update progress per accepted chunk on slow links so the bar
+                // moves smoothly and Cancel responds immediately.
+                if (origRead > 0 && len > 0) {
+                    const int64_t partSent = sent + static_cast<int64_t>(origRead) *
+                        static_cast<int64_t>(written) / static_cast<int64_t>(len);
+                    if (UpdatePercentBar(cs, GetPercent(partSent, filesize), LocalName, RemoteName))
+                        return SFTP_ABORT;
+                }
             } else if (w == LIBSSH2_ERROR_EAGAIN) {
                 if (useScp) {
                     const auto now = std::chrono::steady_clock::now();
                     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastProgress).count();
                     if (elapsed > SFTP_SCP_WRITE_IDLE_TIMEOUT_MS) {
                         ShowStatusId(IDS_LOG_SCP_UL_TIMEOUT, nullptr, true);
-                        return false;
+                        return SFTP_WRITEFAILED;
                     }
                 }
                 WaitForSshIo(cs);
             } else {
                 SftpLogLastError("Upload write error: ", w);
-                return false;
+                return SFTP_WRITEFAILED;
             }
         }
-        return true;
+        return SFTP_OK;
     };
 
     while (true) {
@@ -688,8 +706,9 @@ int SftpUploadFileW(pConnectSettings cs, LPCWSTR LocalName, LPCWSTR RemoteName,
             data = convBuf.data();
         }
 
-        if (!writeAll(data, dataLen)) {
-            ret = SFTP_WRITEFAILED;
+        const int writeRc = writeAll(data, dataLen, read);
+        if (writeRc != SFTP_OK) {
+            ret = writeRc;
             break;
         }
 
@@ -703,8 +722,9 @@ int SftpUploadFileW(pConnectSettings cs, LPCWSTR LocalName, LPCWSTR RemoteName,
     if (ret == SFTP_OK && textMode && pendingCr) {
         // A trailing lone CR at end of file (matches the pre-pass size).
         const char cr = '\r';
-        if (!writeAll(&cr, 1))
-            ret = SFTP_WRITEFAILED;
+        const int writeRc = writeAll(&cr, 1, 0);
+        if (writeRc != SFTP_OK)
+            ret = writeRc;
     }
 
     if (ret == SFTP_OK && sent != filesize)

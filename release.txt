@@ -1,5 +1,27 @@
 # Release Notes
 
+## SFTPplug 10.4.3.0
+
+### Features & Performance
+
+- Added server-side SHA-256 checksums (`sha256sum` with `openssl dgst -sha256 -r` fallback) for Total Commander's **Synchronize directories by content** (`FsServerSupportsChecksumsW` / `FsStartFileChecksumW` / `FsGetFileChecksumResultW`), comparing remote files without downloading them.
+- Added automatic **Dark Mode** styling for plugin dialogs (following Total Commander's dark caption state, dynamically loading `uxtheme.dll` / `dwmapi.dll` with zero extra static imports, and restoring Total Commander's preferred app mode when the last plugin dialog closes).
+- Added runtime debug logging in every build via `[Configuration] DebugLog=1` in `sftpplug.ini` (off by default; writes to `%TEMP%\sftpplug.log`, or `sftpplug-dc.log` under Double Commander, with 20 MB rotation and credential redaction).
+- Added login-script output stripping (`LearnLoginNoise` / `SendExecCommand` / `ScpReadFirstAck`, opt-out via `loginnoise=0`) so talkative `.bashrc` / MOTD banners no longer break SCP or shell transfers.
+- Eliminated the 2-second wait after server commands finish in `ReadChannelLine`, significantly speeding up SCP-only operations and remote quote commands.
+- Updated the upload progress bar in `SftpUploadFileW` per server-accepted chunk so progress moves smoothly on slow links and **Cancel** responds immediately.
+- Added user-facing error dialogs on `F7` directory creation failures (distinguishing existing folders from server refusals while keeping tree-copy `mkdir` silent).
+- Upgraded the **PHP Shell** console window to full Unicode/UTF-8 with dynamic session title, plugin icon, localized banner/context menu, and dark title bar support.
+
+### Fixes & Improvements
+
+- Fixed public-key passphrase retry when a `.pub` file is configured (`LIBSSH2_ERROR_KEYFILE_AUTH_FAILED` and `"Callback returned error"` on bad passphrase).
+- Fixed lost-connection handling: `quote` commands auto-reconnect dead sessions (and report exit status `0` properly), shell reads stop immediately on hard channel read errors without spinning CPU, and `WaitForSshIo` is used across remaining tunnel wait loops (`SshSessionInit`, `ShellFallbackTransfer`, `TransferUtils`).
+- Fixed persistent-shell user commands: wrapped commands in a subshell with a newline before `)` (so `cd`/`umask`/`exit` and `#` comments cannot break the shell) and removed the fixed silence timeout for long-running user commands (with TC progress/Cancel after 2 s).
+- Hardened proxy and Jump Host cancellation: distinguished `SOCKET_IO_CANCELLED` from socket errors in `mysend`/`myrecv` (with idle timeout reset on partial writes), checked `mysend` return values across HTTP/SOCKS4/SOCKS5 proxies, and suppressed spurious error dialogs on user Cancel across proxy and Jump Host connect/tunnel/keyboard-interactive prompts.
+- Removed `MAX_PATH` truncation when reading dialog fields, browsing key files (`32768`-char buffer), and splitting long `server/path` strings on connect; fixed `Alt+C` / `Alt+P` mnemonic focus order in the connection dialog.
+- Filtered PuTTY/KiTTY session imports to SSH sessions only, added installed KiTTY Windows Registry (`HKCU\Software\9bis.com\KiTTY\Sessions`) import with decrypted passwords, and applied Total Commander UI language changes in all plugin subfolders without returning to the root.
+
 ## SFTPplug 10.4.2.0
 
 ### Windows Drive Mode (WinFsp)

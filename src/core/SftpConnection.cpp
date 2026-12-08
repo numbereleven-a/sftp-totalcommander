@@ -452,26 +452,44 @@ bool WaitForSshIo(pConnectSettings cs, DWORD timeoutMs)
     return select(0, &rfds, &wfds, nullptr, &tv) > 0;
 }
 
+bool IsSessionAlive(pConnectSettings cs)
+{
+    if (!cs || !cs->session || cs->sock == INVALID_SOCKET)
+        return false;
+    if (IsSocketError(cs->sock))
+        return false;
+    char peek = 0;
+    const int rc = recv(cs->sock, &peek, 1, MSG_PEEK);
+    if (rc == 0)
+        return false;
+    if (rc == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK)
+        return false;
+    return true;
+}
+
 extern "C"
 int mysend(SOCKET s, LPCSTR buf, int len, int flags, LPCSTR progressmessage, int progressstart, int * ploop, SYSTICKS * plasttime)
 {
     int sent = 0;
-    const ULONGLONG deadline = GetTickCount64() + 30000;
+    ULONGLONG idleDeadline = GetTickCount64() + PROXY_IO_IDLE_TIMEOUT_MS;
     while (sent < len) {
         int ret = send(s, buf + sent, len - sent, flags);
         if (ret > 0) {
             sent += ret;
+            idleDeadline = GetTickCount64() + PROXY_IO_IDLE_TIMEOUT_MS;
             continue;
         }
         if (ret == 0)
             return sent > 0 ? sent : SOCKET_ERROR;
         int err = WSAGetLastError();
         if (err == WSAEWOULDBLOCK) {
-            if (GetTickCount64() >= deadline)
+            if (GetTickCount64() >= idleDeadline) {
+                SFTP_LOG("PROXY", "send: no progress for %d s", PROXY_IO_IDLE_TIMEOUT_MS / 1000);
                 return SOCKET_ERROR;
-            IsSocketWritable(s);
+            }
             if (ProgressLoop(progressmessage, progressstart, progressstart + 10, ploop, plasttime))
-                return SOCKET_ERROR;
+                return SOCKET_IO_CANCELLED;
+            IsSocketWritable(s);
         } else {
             return SOCKET_ERROR;
         }
@@ -484,7 +502,7 @@ int myrecv(SOCKET s, LPSTR buf, int len, int flags, LPCSTR progressmessage, int 
 {
     int totallen = len;
     int received = 0;
-    ULONGLONG idleDeadline = GetTickCount64() + 30000;
+    ULONGLONG idleDeadline = GetTickCount64() + PROXY_IO_IDLE_TIMEOUT_MS;
     while (len > 0) {
         if (IsSocketReadable(s)) {
             int ret = recv(s, buf, len, flags);
@@ -494,7 +512,7 @@ int myrecv(SOCKET s, LPSTR buf, int len, int flags, LPCSTR progressmessage, int 
                 buf += ret;
                 len -= ret;
                 received += ret;
-                idleDeadline = GetTickCount64() + 30000;
+                idleDeadline = GetTickCount64() + PROXY_IO_IDLE_TIMEOUT_MS;
                 continue;
             }
             if (ret == 0)
@@ -502,10 +520,12 @@ int myrecv(SOCKET s, LPSTR buf, int len, int flags, LPCSTR progressmessage, int 
             if (WSAGetLastError() != WSAEWOULDBLOCK)
                 return SOCKET_ERROR;
         }
-        if (GetTickCount64() >= idleDeadline)
+        if (GetTickCount64() >= idleDeadline) {
+            SFTP_LOG("PROXY", "recv: no answer for %d s", PROXY_IO_IDLE_TIMEOUT_MS / 1000);
             return SOCKET_ERROR;
+        }
         if (ProgressLoop(progressmessage, progressstart, progressstart + 10, ploop, plasttime))
-            return SOCKET_ERROR;   /* User aborted. */
+            return SOCKET_IO_CANCELLED;   /* User aborted. */
     }
     return received;
 }
@@ -937,6 +957,10 @@ int SftpCloseConnection(pConnectSettings ConnectSettings)
             ConnectSettings->scpShellMsgBuf.clear();
             ConnectSettings->scpShellErrBuf.clear();
         }
+        ConnectSettings->checksumJobs.clear();
+        ConnectSettings->checksumTool = 0;
+        ConnectSettings->loginNoiseState = 0;
+        ConnectSettings->loginNoise.clear();
         if (ConnectSettings->scponly) {
             // Fast close for SCP-only sessions: skip graceful shutdown loops that can block UI.
             ConnectSettings->sftpsession.reset();
