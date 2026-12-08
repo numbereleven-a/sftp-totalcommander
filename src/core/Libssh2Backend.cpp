@@ -574,6 +574,11 @@ int Libssh2Session::bannerSet(const char* banner)
     return libssh2_banner_set(session_, banner);
 }
 
+const char* Libssh2Session::bannerGet()
+{
+    return libssh2_session_banner_get(session_);
+}
+
 // ===========================================================================
 // Libssh2Backend
 // ===========================================================================

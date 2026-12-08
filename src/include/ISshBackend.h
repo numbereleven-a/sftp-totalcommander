@@ -163,6 +163,7 @@ struct ISshSession {
     virtual void* callbackSet(int cbtype, void* cb) = 0;
     virtual int trace(int bitmask) = 0;
     virtual int bannerSet(const char* banner) = 0;
+    virtual const char* bannerGet() = 0;
 };
 
 // ---------------------------------------------------------------------------

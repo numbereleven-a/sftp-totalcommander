@@ -20,22 +20,100 @@ static void SaveAutoDetectResult(pConnectSettings cs, const char* key, int value
         WritePrivateProfileString(cs->DisplayName.c_str(), key, value ? "1" : "0", cs->IniFileName.c_str());
 }
 
+static bool IsStrictlyUtf8ServerBanner(const char* banner) noexcept
+{
+    if (!banner || !banner[0])
+        return false;
+    std::string upper(banner);
+    for (char& ch : upper)
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    static constexpr const char* kUtf8Banners[] = {
+        "FOR_WINDOWS",
+        "WIN32-OPENSSH",
+        "BITVISE",
+        "FLOWSSH",
+        "REBEX",
+        "FILEZILLA",
+        "SFTPGO",
+        "CRUSHFTP",
+        "WINGFTP",
+        "COREFTP",
+        "COMPLETEFTP",
+        "CERBERUS",
+        "PARAMIKO",
+        "ASYNCSSH",
+        "SSHD-CORE",
+        "RUSSH",
+    };
+    for (const char* token : kUtf8Banners) {
+        if (upper.find(token) != std::string::npos)
+            return true;
+    }
+    return false;
+}
+
+static bool ContainsUtf8Token(const char* upper) noexcept
+{
+    if (!upper || !upper[0])
+        return false;
+    return std::strstr(upper, "UTF-8") != nullptr ||
+           std::strstr(upper, "UTF8") != nullptr ||
+           std::strstr(upper, "UTF_8") != nullptr;
+}
+
+static bool ContainsLegacyCharsetToken(const char* upper) noexcept
+{
+    if (!upper || !upper[0])
+        return false;
+    static constexpr const char* kLegacyCharsets[] = {
+        "ISO-8859", "ISO8859",
+        "KOI8",
+        "CP125", "CP866", "CP850", "CP437", "CP852",
+        "WINDOWS-125",
+        "EUC-", "EUCJP", "EUCKR", "EUCCN",
+        "SHIFT_JIS", "SJIS",
+        "GBK", "GB2312", "GB18030", "BIG5",
+        "IBM8", "IBM4",
+        "LATIN",
+        "TIS-620", "TIS620",
+        "PT154", "ARMSCII", "VISCII",
+    };
+    for (const char* token : kLegacyCharsets) {
+        if (std::strstr(upper, token) != nullptr)
+            return true;
+    }
+    return false;
+}
+
 int SftpSessionDetectUtf8(pConnectSettings ConnectSettings)
 {
+    const char* banner = (ConnectSettings && ConnectSettings->session)
+        ? ConnectSettings->session->bannerGet() : nullptr;
+    if (IsStrictlyUtf8ServerBanner(banner)) {
+        SaveAutoDetectResult(ConnectSettings, "utf8", AUTODETECT_ON);
+        return AUTODETECT_ON;
+    }
+
     std::array<char, 8192> reply{};
-    int hr = 0;
+    // Default to UTF-8 when locale probing is unavailable or inconclusive
+    // (SFTP-only/chrooted servers, Windows OpenSSH, minimal/C/POSIX shells).
+    int hr = AUTODETECT_ON;
 
     reply[0] = 0;
     if (SftpQuoteCommand2(ConnectSettings, nullptr, "echo $LC_ALL $LC_CTYPE $LANG", reply.data(), reply.size()-1, 3000, 8000) == 0) {
         ToUpperInPlace(reply.data());
-        if (strstr(reply.data(), "UTF-8")) {
+        if (ContainsUtf8Token(reply.data())) {
             hr = AUTODETECT_ON;
+        } else if (ContainsLegacyCharsetToken(reply.data())) {
+            hr = AUTODETECT_OFF;
         } else {
             reply[0] = 0;
             if (SftpQuoteCommand2(ConnectSettings, nullptr, "locale", reply.data(), reply.size()-1, 3000, 8000) == 0) {
                 ToUpperInPlace(reply.data());
-                if (strstr(reply.data(), "UTF-8"))
+                if (ContainsUtf8Token(reply.data()))
                     hr = AUTODETECT_ON;
+                else if (ContainsLegacyCharsetToken(reply.data()))
+                    hr = AUTODETECT_OFF;
             }
         }
     }
@@ -138,7 +216,7 @@ int SftpSessionSendCommand(pConnectSettings ConnectSettings, LPCSTR progressbuf,
 void RunPostAuthAutoDetect(pConnectSettings ConnectSettings)
 {
     if (ConnectSettings->scponly && ConnectSettings->utf8names < 0)
-        ConnectSettings->utf8names = AUTODETECT_OFF;
+        ConnectSettings->utf8names = AUTODETECT_ON;
 
     SFTP_LOG("CONN", "Post-auth init start: scponly=%d scpfordata=%d utf8=%d unixlinebreaks=%d large=%d",
              ConnectSettings->scponly ? 1 : 0,
@@ -156,6 +234,14 @@ void RunPostAuthAutoDetect(pConnectSettings ConnectSettings)
         ConnectSettings->utf8names = AUTODETECT_OFF;
         int rc = SftpSessionDetectUtf8(ConnectSettings);
         ConnectSettings->utf8names = (rc == AUTODETECT_ON) ? AUTODETECT_ON : AUTODETECT_OFF;
+    } else if (ConnectSettings->utf8names == AUTODETECT_OFF && ConnectSettings->codepage == 0 &&
+               ConnectSettings->session &&
+               IsStrictlyUtf8ServerBanner(ConnectSettings->session->bannerGet())) {
+        // Older auto-detect saved utf8=0 (local ANSI) when POSIX locale commands failed
+        // on strictly-UTF-8 servers (e.g. OpenSSH_for_Windows). Upgrade automatically.
+        SFTP_LOG("CONN", "Upgrading stale utf8=0/codepage=0 to UTF-8 for strictly-UTF-8 server banner");
+        ConnectSettings->utf8names = AUTODETECT_ON;
+        SaveAutoDetectResult(ConnectSettings, "utf8", AUTODETECT_ON);
     }
     if (ConnectSettings->unixlinebreaks == AUTODETECT_PENDING) {
         ShowStatusId(IDS_LOG_DETECT_LINEBREAK, nullptr, true);

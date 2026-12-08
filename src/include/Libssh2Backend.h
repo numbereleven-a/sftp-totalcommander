@@ -153,6 +153,7 @@ public:
     void* callbackSet(int cbtype, void* cb) override;
     int trace(int bitmask) override;
     int bannerSet(const char* banner) override;
+    const char* bannerGet() override;
 
     LIBSSH2_SESSION* raw() const { return session_; }
 private:

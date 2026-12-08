@@ -1,4 +1,4 @@
-﻿SFTP Plugin for Total Commander v10.4.3.0
+﻿SFTP Plugin for Total Commander v10.4.3.1
 Copyright (C) 2026 Marek Wesolowski - WESMAR
 Repository: https://github.com/numbereleven-a/sftp-totalcommander
 

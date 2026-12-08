@@ -1,5 +1,14 @@
 # Release Notes
 
+## SFTPplug 10.4.3.1
+
+### Fixes
+
+- Fixed UTF-8 filename auto-detection (`SftpSessionDetectUtf8`) so Cyrillic and other non-ASCII filenames no longer turn into `U+FFFD` / mojibake (`пїЅ...`) on Windows OpenSSH (`OpenSSH_for_Windows`), Linux servers with `en_US.utf8`/`C.utf8` (without hyphen) or `C`/`POSIX` non-interactive locales, SFTP-only/chrooted servers without shell `exec`, and `scponly` connections.
+- Added SSH server banner inspection (`libssh2_session_banner_get`) and automatic upgrade of stale `utf8=0` / `codepage=0` profiles to UTF-8 on strictly UTF-8 servers (`OpenSSH_for_Windows`, Bitvise, Rebex, FileZilla, SFTPGo, etc.), while still preserving legacy non-UTF-8 detection (`KOI8`, `ISO-8859`, `CP125x`, `GBK`, etc.) and explicit user codepages.
+- Fixed WinFsp drive rename failures (`The system cannot find the file specified`) caused by `CaseSensitiveSearch = 0` uppercasing source and parent directory paths in `FsRename`; switched mounted WinFsp volumes to `CaseSensitiveSearch = 1`, used the opened context's `remotePath`, added Unicode case-insensitive handle closing and case-only rename detection (`CompareStringOrdinal`), and switched `FsReadDirectory` UTF-8 decoding to `MultiByteToWideChar(CP_UTF8)`.
+- Removed an erroneous `channel->flush()` call immediately after `channel->exec()` in `SendChannelCommandNoEof` (`libssh2_channel_flush_ex` discards already-received stdout packets on fast servers, which could drop command output from locale detection, login-noise probing, and quick `quote` commands).
+
 ## SFTPplug 10.4.3.0
 
 ### Features & Performance

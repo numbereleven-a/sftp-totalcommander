@@ -456,16 +456,38 @@ struct SftpWinFspVolume {
         ctx->handlePos = 0;
     }
 
-    void CloseHandlesForPathLocked(const std::string& path, bool includeChildren)
+    static bool WinPathsMatchI(std::wstring_view a, std::wstring_view b, bool includeChildren) noexcept
+    {
+        while (!a.empty() && (a.front() == L'\\' || a.front() == L'/')) a.remove_prefix(1);
+        while (!a.empty() && (a.back() == L'\\' || a.back() == L'/')) a.remove_suffix(1);
+        while (!b.empty() && (b.front() == L'\\' || b.front() == L'/')) b.remove_prefix(1);
+        while (!b.empty() && (b.back() == L'\\' || b.back() == L'/')) b.remove_suffix(1);
+        if (a.size() == b.size()) {
+            return CompareStringOrdinal(a.data(), static_cast<int>(a.size()),
+                                        b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+        }
+        if (!includeChildren || a.size() <= b.size())
+            return false;
+        if (b.empty())
+            return true;
+        if (a[b.size()] != L'\\' && a[b.size()] != L'/')
+            return false;
+        return CompareStringOrdinal(a.data(), static_cast<int>(b.size()),
+                                    b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+    }
+
+    void CloseHandlesForPathLocked(const std::string& path, bool includeChildren, std::wstring_view winPath = {})
     {
         const std::string prefix = (path == "/") ? "/" : (path + "/");
         for (auto* ctx : openContexts) {
             if (!ctx || !ctx->handle)
                 continue;
-            const bool exact = (_stricmp(ctx->remotePath.c_str(), path.c_str()) == 0);
-            const bool child = includeChildren &&
-                ctx->remotePath.size() > prefix.size() &&
-                _strnicmp(ctx->remotePath.c_str(), prefix.c_str(), prefix.size()) == 0;
+            const bool exact = (ctx->remotePath == path) ||
+                (!winPath.empty() && WinPathsMatchI(ctx->winPath, winPath, false));
+            const bool child = includeChildren && (
+                (ctx->remotePath.size() > prefix.size() &&
+                 ctx->remotePath.compare(0, prefix.size(), prefix) == 0) ||
+                (!winPath.empty() && WinPathsMatchI(ctx->winPath, winPath, true)));
             if (exact || child)
                 CloseHandleLocked(ctx);
         }
@@ -811,7 +833,7 @@ winfsp::NTSTATUS __cdecl FsOverwrite(winfsp::FileSystem* fs,
         return winfsp::kStatusFileIsADirectory;
 
     std::lock_guard<std::recursive_mutex> lock(vol->ioMutex);
-    vol->CloseHandlesForPathLocked(ctx->remotePath, false);
+    vol->CloseHandlesForPathLocked(ctx->remotePath, false, ctx->winPath);
 
     winfsp::NTSTATUS openStatus = winfsp::kStatusSuccess;
     auto h = vol->OpenHandleLocked(
@@ -857,7 +879,7 @@ VOID __cdecl FsCleanup(winfsp::FileSystem* fs,
     vol->CloseHandleLocked(ctx);
 
     if (flags & winfsp::kCleanupDelete) {
-        vol->CloseHandlesForPathLocked(ctx->remotePath, ctx->isDirectory);
+        vol->CloseHandlesForPathLocked(ctx->remotePath, ctx->isDirectory, ctx->winPath);
         if (ctx->isDirectory) {
             int rc = vol->RunIntLocked([&]() {
                 return vol->cs->sftpsession->rmdir(ctx->remotePath.c_str());
@@ -1235,7 +1257,7 @@ winfsp::NTSTATUS __cdecl FsSetFileSize(winfsp::FileSystem* fs,
         rc = vol->RunIntLocked([&]() { return ctx->handle->fstat(&attr, 1); });
     }
     if (rc != 0) {
-        vol->CloseHandlesForPathLocked(ctx->remotePath, false);
+        vol->CloseHandlesForPathLocked(ctx->remotePath, false, ctx->winPath);
         rc = vol->RunIntLocked([&]() {
             return vol->cs->sftpsession->setstat(ctx->remotePath.c_str(), &attr);
         });
@@ -1319,16 +1341,17 @@ winfsp::NTSTATUS __cdecl FsRename(winfsp::FileSystem* fs,
         return winfsp::kStatusInvalidParameter;
 
     std::lock_guard<std::recursive_mutex> lock(vol->ioMutex);
-    const std::string srcRemote = vol->WinToRemotePath(fileName);
+    const std::wstring srcWin = !ctx->winPath.empty() ? ctx->winPath : std::wstring(fileName);
+    const std::string srcRemote = !ctx->remotePath.empty() ? ctx->remotePath : vol->WinToRemotePath(fileName);
     const std::string dstRemote = vol->WinToRemotePath(newFileName);
     if (srcRemote == dstRemote)
         return winfsp::kStatusSuccess;
 
     // Close all open SFTP handles for source and destination first so Windows SFTP servers allow rename.
-    vol->CloseHandlesForPathLocked(srcRemote, true);
-    vol->CloseHandlesForPathLocked(dstRemote, true);
+    vol->CloseHandlesForPathLocked(srcRemote, true, srcWin);
+    vol->CloseHandlesForPathLocked(dstRemote, true, newFileName);
 
-    const bool caseOnly = (_stricmp(srcRemote.c_str(), dstRemote.c_str()) == 0);
+    const bool caseOnly = (CompareStringOrdinal(srcWin.c_str(), -1, newFileName, -1, TRUE) == CSTR_EQUAL);
     if (!replaceIfExists && !caseOnly) {
         LIBSSH2_SFTP_ATTRIBUTES dstAttrs{};
         if (vol->StatLocked(dstRemote, dstAttrs) == 0)
@@ -1379,15 +1402,23 @@ winfsp::NTSTATUS __cdecl FsRename(winfsp::FileSystem* fs,
     // Update paths on the renamed context and any open child contexts.
     const std::string srcPrefix = (srcRemote == "/") ? "/" : (srcRemote + "/");
     const std::string dstPrefix = (dstRemote == "/") ? "/" : (dstRemote + "/");
+    const std::wstring srcWinPrefix = (srcWin == L"\\") ? L"\\" : (srcWin + L"\\");
+    const std::wstring dstWinPrefix = (std::wstring_view(newFileName) == L"\\")
+        ? L"\\" : (std::wstring(newFileName) + L"\\");
     for (auto* openCtx : vol->openContexts) {
         if (!openCtx)
             continue;
-        if (openCtx == ctx || _stricmp(openCtx->remotePath.c_str(), srcRemote.c_str()) == 0) {
+        if (openCtx == ctx || openCtx->remotePath == srcRemote) {
             openCtx->winPath = newFileName;
             openCtx->remotePath = dstRemote;
         } else if (openCtx->remotePath.size() > srcPrefix.size() &&
-                   _strnicmp(openCtx->remotePath.c_str(), srcPrefix.c_str(), srcPrefix.size()) == 0) {
+                   openCtx->remotePath.compare(0, srcPrefix.size(), srcPrefix) == 0) {
             openCtx->remotePath = dstPrefix + openCtx->remotePath.substr(srcPrefix.size());
+            if (openCtx->winPath.size() > srcWinPrefix.size() &&
+                CompareStringOrdinal(openCtx->winPath.data(), static_cast<int>(srcWinPrefix.size()),
+                                     srcWinPrefix.data(), static_cast<int>(srcWinPrefix.size()), TRUE) == CSTR_EQUAL) {
+                openCtx->winPath = dstWinPrefix + openCtx->winPath.substr(srcWinPrefix.size());
+            }
         }
     }
     return winfsp::kStatusSuccess;
@@ -1466,7 +1497,7 @@ winfsp::NTSTATUS __cdecl FsReadDirectory(winfsp::FileSystem* fs,
                         if (isDot) sawDot = true;
                         if (isDotDot) sawDotDot = true;
                     }
-                    CopyStringA2W(vol->cs.get(), nameBuf.data(), wideBuf.data(), wideBuf.size() - 1, true);
+                    CopyStringA2W(vol->cs.get(), nameBuf.data(), wideBuf.data(), wideBuf.size() - 1, false);
                     if (!isDot && !isDotDot && !RemoteEntryNameIsSafeW(wideBuf.data()))
                         continue;
 
@@ -2027,7 +2058,7 @@ std::wstring MountSftpDrive(HWND owner, LPCSTR profile, LPCSTR iniFile)
     params.VolumeCreationTime = vol->mountFileTime;
     params.VolumeSerialNumber = static_cast<UINT32>(HashPath64(profile) & 0xFFFFFFFFULL);
     params.FileInfoTimeout = 1000;
-    params.CaseSensitiveSearch = 0;
+    params.CaseSensitiveSearch = 1;
     params.CasePreservedNames = 1;
     params.UnicodeOnDisk = 1;
     params.PersistentAcls = 1;
