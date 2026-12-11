@@ -87,3 +87,18 @@ This fork builds on [WESMAR's SFTP plugin](https://github.com/wesmar/sftp),
 which in turn builds on Christian Ghisler's original SFTP plugin for Total
 Commander. See the [MIT license](LICENSE.md) and
 [third-party notices](THIRD-PARTY-NOTICES.md).
+
+## ☕ Support development
+
+If you find this project useful, you can support its continued development.
+
+- **Boosty** — [boosty.to/numbereleven](https://boosty.to/numbereleven)
+- **Telegram Wallet** — USDT on the TON network
+
+![TON wallet QR code](.github/assets/TON.png)
+
+~~~
+UQCPR4mSZ_FgQ54Ng-0pHg8ZuBA3OtPQFccw9CKCyFGWBPFU
+~~~
+
+Thank you for your support!
